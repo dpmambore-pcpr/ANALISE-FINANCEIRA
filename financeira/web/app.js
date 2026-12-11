@@ -4,6 +4,11 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function cg(nome) { return (typeof corTema === "function" ? corTema("--" + nome) : "") || "currentColor"; }
+function htmlNatureza(l) {
+  const c = l.natureza === "C", d = l.natureza === "D";
+  return `<span class="${c ? "entrou" : d ? "saiu" : ""}">${c ? "↑ " : d ? "↓ " : ""}${esc(l.natureza_rotulo || l.natureza || "?")}</span>`;
+}
 const estado = { caso: null, filtros: {}, facetas: [], fontes: [], geralSel: {}, acessosFiltros: {}, previa: null, fonteAtual: null,
   gFiltros: {}, conversaId: null, grafoCtrl: null, grafoPos: {}, grafoOff: null, grafoDados: null,
   grafoLayout: localStorage.getItem("grafoLayout") || "torre",
@@ -75,7 +80,7 @@ function fecharModal() {
 $("#modal-fechar").onclick = () => fecharModal();
 
 // ------------------------------------------------------------------ abas
-const ABAS_PRINCIPAIS = new Set(["casos", "importar", "pesquisar", "grafo", "ia", "relatorio"]);
+const ABAS_PRINCIPAIS = new Set(["casos", "importar", "pesquisar", "grafo", "linha", "acessos", "ia", "relatorio"]);
 $$("#abas [data-aba]").forEach((b) => (b.onclick = () => abrirAba(b.dataset.aba)));
 $("#btn-nav-mais").onclick = (e) => {
   e.stopPropagation();
@@ -100,7 +105,8 @@ function abrirAba(nome) {
       await pesquisar();
     }, duplicatas: carregarDuplicatas,
     rif: carregarRif, documentos: carregarDocs, evidencias: carregarEvidencias, relatorio: carregarRelImagens,
-    conhecimento: carregarConhecimento, auditoria: carregarAuditoria, acessos: carregarAcessos, ia: carregarIA,
+    conhecimento: carregarConhecimento, auditoria: carregarAuditoria, acessos: async () => { if (Telas.mapa) await Telas.mapa(); if (Telas.oficios) Telas.oficios(); },
+    linha: () => Telas.linha && Telas.linha(), ia: carregarIA,
     grafo: carregarGrafoFiltros, casos: carregarCasos };
   const semCasoOk = nome === "casos" || nome === "conhecimento" || nome === "ia" || nome === "grafo" || nome === "pesquisar";
   if (carregar[nome] && (estado.caso || semCasoOk)) carregar[nome]().catch((e) => console.error(e));
@@ -167,7 +173,7 @@ async function carregarCasos() {
           <li>Escreva seu nome no topo (fica neste computador).</li>
           <li>Vá em <b>1. Importar</b> e escolha o extrato — o programa lê o número SIMBA no arquivo e pergunta se cria um caso novo ou acrescenta a um antigo.</li>
           <li>Ou clique num caso abaixo, ou marque dois ou mais e <b>Analisar juntos</b>.</li>
-          <li>Abra <b>3. Grafo</b> e <b>4. Análise</b>: o programa monta sozinho. Se quiser, cole a chave do Gemini, ChatGPT ou Claude na Análise.</li>
+          <li>Abra <b>3. Grafo</b> e <b>6. Análise</b>: o programa monta sozinho. A <b>4. Linha do tempo</b> e o <b>5. Mapa e IPs</b> usam o que o extrato trouxer. Se quiser, cole a chave do Gemini, ChatGPT ou Claude na Análise.</li>
         </ol></div>`;
     } else {
       const juntos = atual && atual.conjunto ? " Recorte com vários casos." : "";
@@ -485,6 +491,7 @@ function renderMapeamento(fonteId, p, alvo) {
   html += `<label>Linha do cabeçalho <input id="m-cab" size="3" value="${p.linha_cabecalho ?? ""}"></label> <button id="m-recarregar">Recarregar</button>
     <label>Tipo de dado <select id="m-tipo">${Object.entries(ROTULO_TIPO).map(([k, v]) => `<option value="${k}" ${k === tipo ? "selected" : ""}>${v}</option>`).join("")}</select></label>`;
   if (p.perfil) html += `<div class="ok">Perfil reconhecido: ${esc(p.perfil.nome)} (${esc(p.perfil.origem)}).${(p.perfil.observacoes || []).map((o) => `<br>• ${esc(o)}`).join("")}</div>`;
+  if (p.reconhecimento && p.reconhecimento.motivos) html += `<div class="nota">Reconhecimento automático (${esc(p.reconhecimento.confianca)}): ${p.reconhecimento.motivos.map((m) => esc(m)).join("; ")}</div>`;
   html += `<div id="m-tabela"></div><div id="m-opcoes"></div></div>`;
   alvo.innerHTML = html;
   const desenhar = () => {
@@ -666,9 +673,15 @@ function criarFaceta(container, faceta, selecionados, aoMudar, opcoes) {
     const busca = $("input", painel);
     const desenhar = () => {
       const t = busca.value.toLowerCase();
-      const vis = faceta.valores.filter((v) => !t || String(v.rotulo).toLowerCase().includes(t) || String(v.valor).toLowerCase().includes(t));
+      const dig = t.replace(/\D/g, "");
+      const vis = faceta.valores.filter((v) => {
+        if (!t) return true;
+        const rot = String(v.rotulo).toLowerCase(), val = String(v.valor).toLowerCase(), tam = String(v.tambem || "").toLowerCase();
+        if (rot.includes(t) || val.includes(t) || tam.includes(t)) return true;
+        return dig.length >= 3 && (rot.replace(/\D/g, "").includes(dig) || val.replace(/\D/g, "").includes(dig));
+      });
       const max = 1500;
-      lista.innerHTML = vis.slice(0, max).map((v, i) => `<label><input type="checkbox" data-i="${faceta.valores.indexOf(v)}" ${sel.has(v.valor) ? "checked" : ""}> <span>${esc(v.rotulo)}${v.origens ? `<div class="mini">${esc(v.origens.join(", "))}</div>` : ""}</span><span class="n">${v.n}${v.soma != null ? " · " + (v.soma / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : ""}</span></label>`).join("")
+      lista.innerHTML = vis.slice(0, max).map((v, i) => `<label><input type="checkbox" data-i="${faceta.valores.indexOf(v)}" ${sel.has(v.valor) ? "checked" : ""}> <span>${esc(v.rotulo)}${v.tambem ? `<div class="mini">${esc(v.tambem)}</div>` : ""}${v.origens ? `<div class="mini">${esc(v.origens.join(", "))}</div>` : ""}</span><span class="n">${v.n}${v.soma != null ? " · " + (v.soma / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : ""}</span></label>`).join("")
         + (vis.length > max ? `<div class="nota">Mostrando ${max} de ${vis.length}. Digite para filtrar.</div>` : "")
         + (!vis.length ? '<div class="nota">Nenhum valor.</div>' : "");
       $$("input[type=checkbox]", lista).forEach((cb) => (cb.onchange = () => {
@@ -771,18 +784,18 @@ async function pesquisar(deslocamento = 0) {
   const t = r.totais;
   let h = `<div class="totais"><div>Créditos aceitos<b>${t.creditos_fmt}</b>${t.n_creditos} lançamentos</div><div>Débitos aceitos<b>${t.debitos_fmt}</b>${t.n_debitos} lançamentos</div>
     <div>Pendentes (fora dos totais)<b>${t.pendentes_fmt}</b>${t.n_pendentes} registros</div><div>Rejeitados<b>${t.n_rejeitados}</b></div>
-    <div>Período<b style="font-size:14px">${esc(t.periodo[0] || "-")} a ${esc(t.periodo[1] || "-")}</b>${t.n_fontes} arquivo(s)</div></div>`;
+    <div>Período<b style="font-size:14px">${esc(fmtData(t.periodo[0]) || "-")} a ${esc(fmtData(t.periodo[1]) || "-")}</b>${t.n_fontes} arquivo(s)</div></div>`;
   t.avisos.forEach((a) => (h += `<div class="aviso">${esc(a)}</div>`));
-  const rk = (titulo, x, col) => `<div><h3>${titulo}</h3><table><tr><th>${esc(col)}</th><th>CPF/CNPJ</th><th>Lanç.</th><th>Valor</th></tr>${x.itens.map((i) => `<tr><td>${esc(i.nome || "?")}</td><td>${esc(i.doc || "")}</td><td>${i.n}</td><td class="num">${i.soma_fmt}</td></tr>`).join("")}
+  const rk = (titulo, x, col) => `<div><h3>${titulo}</h3><table><tr><th>${esc(col)}</th><th>CPF/CNPJ</th><th>Lanç.</th><th>Valor</th></tr>${x.itens.map((i) => `<tr><td colspan="2">${esc(rotuloPessoa(i.nome, i.doc))}</td><td>${i.n}</td><td class="num">${i.soma_fmt}</td></tr>`).join("")}
     <tr><td colspan="3" class="mini">Não distribuído (parcelas divergentes/incompletas)</td><td class="num">${x.nao_distribuido.soma_fmt}</td></tr><tr><td colspan="3" class="mini">Sem quem enviou ou recebeu</td><td class="num">${x.sem_contraparte.soma_fmt}</td></tr></table></div>`;
   h += `<div class="duas">${rk("Principais origens — quem enviou (créditos)", t.origens, "Quem enviou")}${rk("Principais destinos — quem recebeu (débitos)", t.destinos, "Quem recebeu (recebedor)")}</div>`;
   if (t.por_conta.length > 1) h += `<details><summary>Totais por conta (${t.por_conta.length})</summary><table><tr><th>Conta</th><th>Titular</th><th>Créditos</th><th>Débitos</th><th>Registros</th></tr>${t.por_conta.map((c) => `<tr><td>${esc(c.conta)}</td><td>${esc(c.titular || "")}</td><td class="num">${c.c_fmt}</td><td class="num">${c.d_fmt}</td><td>${c.n}</td></tr>`).join("")}</table></details>`;
   $("#totais").innerHTML = h;
   let tab = `<p class="nota">${r.total} registro(s); mostrando ${r.deslocamento + 1}-${r.deslocamento + r.linhas.length}. ${r.total > r.deslocamento + r.linhas.length ? '<button id="btn-mais">Próximos 500</button>' : ""} ${r.deslocamento ? '<button id="btn-menos">Anteriores</button>' : ""}</p>
     <table><tr><th>Data</th><th>Entrou/saiu</th><th>Valor</th><th>Titular / conta</th><th>Descrição</th><th>Quem enviou ou recebeu</th><th>Fonte / linha</th><th>Situação</th><th></th></tr>`;
-  tab += r.linhas.map((l) => `<tr class="${l.situacao}"><td>${esc(l.data || "")} ${esc(l.hora || "")}${l.fuso ? `<div class="mini">${esc(l.fuso)}</div>` : ""}</td><td>${esc(l.natureza_rotulo || l.natureza || "?")}</td><td class="num">${l.valor_fmt}</td>
-    <td>${esc(l.titular_nome || "")}<div class="mini">${esc(l.banco_rotulo || l.banco || "")} ${esc(l.agencia || "")} ${esc(l.conta || "")}</div></td><td>${esc(l.descricao || "")}<div class="mini">${esc(l.tipo_operacao || "")} ${esc(l.status_origem || "")}</div></td>
-    <td>${l.partes.map((p) => `<div>${esc(p.papel_rotulo || p.papel)}: ${esc(p.nome || "?")} <span class="mini">${esc(p.doc || "")}${p.banco_rotulo ? " · " + esc(p.banco_rotulo) : ""}${p.valor_centavos != null ? " · " + (p.valor_centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : ""}</span></div>`).join("")}${l.parcelas_estado === "divergentes" || l.parcelas_estado === "incompletas" ? `<div class="mini" style="color:#a60">parcelas ${l.parcelas_estado}</div>` : ""}</td>
+  tab += r.linhas.map((l) => `<tr class="${l.situacao}"><td>${esc(fmtDataHora(l.data, l.hora, l.fuso))}</td><td>${htmlNatureza(l)}</td><td class="num">${l.valor_fmt}</td>
+    <td>${esc(rotuloPessoa(l.titular_nome, l.titular_doc))}<div class="mini">${bancoComSelo(l.banco, l.banco_rotulo || l.banco)} ${esc(l.agencia || "")} ${esc(l.conta || "")}</div></td><td>${esc(l.descricao || "")}<div class="mini">${esc(l.tipo_operacao || "")} ${esc(l.status_origem || "")}</div></td>
+    <td>${l.partes.map((p) => `<div>${esc(p.papel_rotulo || p.papel)}: ${esc(rotuloPessoa(p.nome, p.doc))}${p.banco_rotulo ? " · " + bancoComSelo(p.banco, p.banco_rotulo) : ""}${p.valor_centavos != null ? " · " + (p.valor_centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : ""}</div>`).join("")}${l.parcelas_estado === "divergentes" || l.parcelas_estado === "incompletas" ? `<div class="mini" style="color:var(--pendente)">parcelas ${l.parcelas_estado}</div>` : ""}</td>
     <td class="mini">${esc(l.fonte_nome)}<br>${esc(l.local || "")} linha ${l.linha}</td><td>${esc(l.situacao)}<div class="mini">${esc(l.motivo || "")}</div></td><td><button data-det="${l.id}">Detalhes</button></td></tr>`).join("");
   $("#resultados").innerHTML = tab + "</table>";
   if ($("#btn-mais")) $("#btn-mais").onclick = () => pesquisar(r.deslocamento + 500);
@@ -792,7 +805,7 @@ async function pesquisar(deslocamento = 0) {
 }
 async function detalhes(id) {
   const d = await api("GET", `/api/lancamentos/${id}`);
-  modal(`<h3>Lançamento ${d.id}</h3><p><b>${esc(d.data)} ${esc(d.hora || "")} ${esc(d.fuso || "")}</b> - ${esc(d.natureza || "?")} ${d.valor_fmt} - situação <b>${esc(d.situacao)}</b> ${esc(d.motivo || "")}</p>
+  modal(`<h3>Lançamento ${d.id}</h3><p><b>${esc(fmtDataHora(d.data, d.hora, d.fuso))}</b> - ${esc(d.natureza || "?")} ${d.valor_fmt} - situação <b>${esc(d.situacao)}</b> ${esc(d.motivo || "")}</p>
     <p>Fonte: <b>${esc(d.fonte_nome)}</b>${d.caminho_no_pacote ? " (" + esc(d.caminho_no_pacote) + ")" : ""}, ${esc(d.local || "")}, linha ${d.linha}; remessa ${esc(d.remessa || "-")}<br>SHA-256: <code>${esc(d.sha256)}</code><br>Chave local (válida só neste arquivo): ${esc(d.chave_local || "-")}</p>
     ${d.titular_obs ? `<div class="aviso">${esc(d.titular_obs)}</div>` : ""}
     <h3>Quem enviou e quem recebeu (estado das parcelas: ${esc(d.parcelas_estado)})</h3><table><tr><th>Papel</th><th>Nome</th><th>CPF/CNPJ</th><th>Banco/ag/conta</th><th>PIX</th><th>Parcela</th><th>Fonte/linha</th></tr>${d.partes.map((p) => `<tr><td>${esc(p.papel_rotulo || p.papel)}</td><td>${esc(p.nome || "")}</td><td>${esc(p.doc || "")} <span class="mini">${esc(p.doc_tipo || "")}</span></td><td>${esc(p.banco_rotulo || p.banco || "")} ${esc(p.agencia || "")} ${esc(p.conta || "")}</td><td>${esc(p.pix_chave || "")} ${esc(p.pix_id || "")}</td><td class="num">${p.valor_fmt}</td><td class="mini">${esc(p.local || "")} linha ${p.linha}</td></tr>`).join("")}</table>
@@ -830,10 +843,10 @@ async function carregarAcessos() {
   if (pts.length) {
     const minLat = Math.min(...pts.map((p) => p.lat)), maxLat = Math.max(...pts.map((p) => p.lat)), minLon = Math.min(...pts.map((p) => p.lon)), maxLon = Math.max(...pts.map((p) => p.lon));
     const W = 700, H = 360, m = 30, dx = maxLon - minLon || 0.01, dy = maxLat - minLat || 0.01;
-    const svg = pts.map((p) => { const x = m + ((p.lon - minLon) / dx) * (W - 2 * m), y = H - m - ((p.lat - minLat) / dy) * (H - 2 * m); return `<circle cx="${x}" cy="${y}" r="6" fill="#c62828" opacity=".7"><title>${esc(p.l.data)} ${esc(p.l.hora || "")} ${esc(p.l.ip || "")} ${p.lat},${p.lon} ${esc(p.l.cidade || "")}</title></circle>`; }).join("");
-    $("#a-mapa").innerHTML = `<div class="cartao"><b>Dispersão das coordenadas (${pts.length})</b> <span class="mini">lat ${minLat.toFixed(4)} a ${maxLat.toFixed(4)}; long ${minLon.toFixed(4)} a ${maxLon.toFixed(4)} - sem mapa de fundo (offline)</span><br><svg width="${W}" height="${H}" style="background:#f4f7fb;border:1px solid #ccd">${svg}</svg></div>`;
+    const svg = pts.map((p) => { const x = m + ((p.lon - minLon) / dx) * (W - 2 * m), y = H - m - ((p.lat - minLat) / dy) * (H - 2 * m); return `<circle cx="${x}" cy="${y}" r="6" fill="${cg("gps")}" opacity=".7"><title>${esc(p.l.data)} ${esc(p.l.hora || "")} ${esc(p.l.ip || "")} ${p.lat},${p.lon} ${esc(p.l.cidade || "")}</title></circle>`; }).join("");
+    $("#a-mapa").innerHTML = `<div class="cartao"><b>Dispersão das coordenadas (${pts.length})</b> <span class="mini">lat ${minLat.toFixed(4)} a ${maxLat.toFixed(4)}; long ${minLon.toFixed(4)} a ${maxLon.toFixed(4)} - sem mapa de fundo (offline)</span><br><svg width="${W}" height="${H}" style="background:var(--superficie-2);border:1px solid var(--borda)">${svg}</svg></div>`;
   } else $("#a-mapa").innerHTML = "";
-  $("#a-tabela").innerHTML = `<p class="nota">${r.total} registro(s).</p><table><tr><th>Data/hora</th><th>Fuso</th><th>IP:porta</th><th>Lat, long</th><th>Cidade/UF</th><th>Dispositivo</th><th>Evento</th><th>Pessoa</th><th>Fonte / linha</th></tr>${r.linhas.map((l) => `<tr><td>${esc(l.data || "")} ${esc(l.hora || "")}<div class="mini">${esc(l.data_original || "")}</div></td><td>${esc(l.fuso || "")}</td><td>${esc(l.ip || "")}${l.porta ? ":" + esc(l.porta) : ""}</td><td>${esc(l.latitude || "")}${l.latitude ? ", " : ""}${esc(l.longitude || "")}</td><td>${esc(l.cidade || "")} ${esc(l.uf || "")}</td><td>${esc(l.dispositivo || "")} ${esc(l.sistema || "")}</td><td>${esc(l.evento || "")}</td><td>${esc(l.nome || "")} ${esc(l.doc || "")}</td><td class="mini">${esc(l.fonte_nome)} ${esc(l.local || "")} linha ${l.linha}</td></tr>`).join("")}</table>`;
+  $("#a-tabela").innerHTML = `<p class="nota">${r.total} registro(s).</p><table><tr><th>Data/hora</th><th>Fuso</th><th>IP:porta</th><th>Lat, long</th><th>Cidade/UF</th><th>Dispositivo</th><th>Evento</th><th>Pessoa</th><th>Fonte / linha</th></tr>${r.linhas.map((l) => `<tr><td>${esc(fmtDataHora(l.data, l.hora, l.fuso))}<div class="mini">${esc(l.data_original || "")}</div></td><td>${esc(l.fuso || "")}</td><td>${esc(l.ip || "")}${l.porta ? ":" + esc(l.porta) : ""}</td><td>${esc(l.latitude || "")}${l.latitude ? ", " : ""}${esc(l.longitude || "")}</td><td>${esc(l.cidade || "")} ${esc(l.uf || "")}</td><td>${esc(l.dispositivo || "")} ${esc(l.sistema || "")}</td><td>${esc(l.evento || "")}</td><td>${esc(rotuloPessoa(l.nome, l.doc))}</td><td class="mini">${esc(l.fonte_nome)} ${esc(l.local || "")} linha ${l.linha}</td></tr>`).join("")}</table>`;
 }
 $("#btn-acessos").onclick = () => carregarAcessos().catch((e) => alert(e.message));
 
@@ -1033,7 +1046,7 @@ function destacarGrafo(termo) {
     g.style.opacity = ok ? "1" : ".18";
     const c = g.querySelector(".no-nucleo");
     if (c) {
-      c.setAttribute("stroke", ok && t ? "#fff4c2" : "#0b1424");
+      c.setAttribute("stroke", ok && t ? cg("pendente") : cg("grafo-fundo"));
       c.setAttribute("stroke-width", ok && t ? "4" : "2.5");
     }
   });
@@ -1063,10 +1076,10 @@ function htmlLegendaGrafo(g) {
   return `<div class="grafo-legenda${retraida ? " retraida" : ""}" id="grafo-legenda">
     <button type="button" class="legenda-toggle" id="grafo-legenda-btn" title="Mostrar ou esconder a legenda">${retraida ? "Cores" : "▾ Cores"}</button>
     <div class="legenda-corpo">
-      <div><i style="background:#e0b14a"></i>Conta do extrato</div>
-      <div><i style="background:#3ecfbf"></i>Quem enviou ou recebeu (recebedor)</div>
-      <div><i style="background:#c084fc"></i>Mesmo CPF/CNPJ</div>
-      <div><i style="background:#e0b14a"></i>Hipótese só por nome</div>
+      <div><i style="background:var(--grafo-conta)"></i>Conta do extrato</div>
+      <div><i style="background:var(--grafo-pessoa)"></i>Quem enviou ou recebeu (recebedor)</div>
+      <div><i style="background:var(--ip)"></i>Mesmo CPF/CNPJ</div>
+      <div><i style="background:var(--grafo-conta)"></i>Hipótese só por nome</div>
       <p class="mini">Organização: ${esc(nomesLayout[estado.grafoLayout] || estado.grafoLayout)}. Arraste a pessoa ou a conta. Clique na seta para o valor. Fundo = mover o mapa · role = zoom. Setas retas = direção do registro, não prova de origem do dinheiro.</p>
       ${g && g.omitidos ? `<p class="mini">${g.omitidos} nós menores foram omitidos.</p>` : ""}
     </div>
@@ -1235,8 +1248,8 @@ function htmlRotuloAresta(a, t) {
   const txt = a.valor_fmt || "";
   const w = Math.max(54, txt.length * 6.5 + 12);
   return `<g class="aresta-rotulo" data-i="${a.i}" transform="translate(${t.mx} ${t.my})" style="pointer-events:none">
-    <rect x="${-w / 2}" y="-10" width="${w}" height="18" rx="4" fill="#0b1424" fill-opacity=".88" stroke="#c9a35a" stroke-opacity=".4"></rect>
-    <text x="0" y="3" text-anchor="middle" font-size="11" fill="#f0e2b6" font-family="Segoe UI, Arial">${esc(txt)}</text></g>`;
+    <rect x="${-w / 2}" y="-10" width="${w}" height="18" rx="4" fill="${cg("grafo-fundo")}" fill-opacity=".88" stroke="${cg("grafo-conta")}" stroke-opacity=".4"></rect>
+    <text x="0" y="3" text-anchor="middle" font-size="11" fill="${cg("grafo-texto")}" font-family="Segoe UI, Arial">${esc(txt)}</text></g>`;
 }
 async function gerarGrafo() {
   const area = $("#grafo-area");
@@ -1284,10 +1297,10 @@ function desenharGrafo(g) {
   });
   atribuirOffsetsArestas(ars);
   const maxA = Math.max(1, ...ars.map((a) => a.valor || 0));
-  const corNo = { conta: "#e0b14a", contraparte: "#3ecfbf", nao_distribuido: "#8b95a7" };
+  const corNo = { conta: cg("grafo-conta"), contraparte: cg("grafo-pessoa"), nao_distribuido: cg("texto-2") };
   const defs = `<defs>
-    <marker id="seta" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,1.4 L9,5 L0,8.6 z" fill="#d7e3f5"/></marker>
-    <marker id="seta-nd" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,1.4 L9,5 L0,8.6 z" fill="#7a8494"/></marker>
+    <marker id="seta" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,1.4 L9,5 L0,8.6 z" fill="${cg("grafo-texto")}"/></marker>
+    <marker id="seta-nd" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,1.4 L9,5 L0,8.6 z" fill="${cg("texto-2")}"/></marker>
     <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
   </defs>`;
   let svg = `<svg id="svg-grafo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${defs}<g id="grafo-cena">`;
@@ -1297,7 +1310,7 @@ function desenharGrafo(g) {
     const op = 0.5 + 0.4 * (a.valor || 0) / maxA;
     const d = `M ${t.x1} ${t.y1} L ${t.x2} ${t.y2}`;
     svg += `<path class="aresta-hit" data-i="${a.i}" d="${d}" fill="none" stroke="transparent" stroke-width="18"></path>`;
-    svg += `<path class="aresta" data-i="${a.i}" d="${d}" fill="none" stroke="${a.nd ? "#7a8494" : "#9fb4d1"}" stroke-width="${w}" stroke-dasharray="${a.nd ? "5,4" : ""}" opacity="${op}" marker-end="url(#${a.nd ? "seta-nd" : "seta"})"><title>${esc(a.valor_fmt)} em ${a.n} lançamento(s) — clique para o detalhe</title></path>`;
+    svg += `<path class="aresta" data-i="${a.i}" d="${d}" fill="none" stroke="${a.nd ? cg("texto-2") : cg("grafo-aresta")}" stroke-width="${w}" stroke-dasharray="${a.nd ? "5,4" : ""}" opacity="${op}" marker-end="url(#${a.nd ? "seta-nd" : "seta"})"><title>${esc(a.valor_fmt)} em ${a.n} lançamento(s) — clique para o detalhe</title></path>`;
   }
   const modoVal = estado.grafoValores || "todas";
   let rotular = [];
@@ -1307,20 +1320,20 @@ function desenharGrafo(g) {
   for (const l of g.ligacoes) {
     const p = id[l.de], q = id[l.para];
     if (!p || !q) continue;
-    svg += `<line class="ligacao" data-de="${esc(l.de)}" data-para="${esc(l.para)}" x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="${l.hipotese ? "#e0b14a" : "#c084fc"}" stroke-dasharray="3,5" stroke-width="2" opacity=".75"><title>${esc(l.tipo)}</title></line>`;
+    svg += `<line class="ligacao" data-de="${esc(l.de)}" data-para="${esc(l.para)}" x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="${l.hipotese ? cg("grafo-conta") : cg("ip")}" stroke-dasharray="3,5" stroke-width="2" opacity=".75"><title>${esc(l.tipo)}</title></line>`;
   }
   for (const n of nos) {
-    const r = rai[n.id], fill = corNo[n.tipo] || "#8b95a7";
+    const r = rai[n.id], fill = corNo[n.tipo] || cg("texto-2");
     svg += `<g class="no-grafo" data-i="${n.i}" data-id="${esc(n.id)}" data-rotulo="${esc(n.rotulo)} ${esc(n.detalhe || "")}">
       <circle cx="${n.x}" cy="${n.y}" r="${r + 6}" fill="${fill}" opacity=".18" filter="url(#glow)"></circle>
-      <circle class="no-nucleo" cx="${n.x}" cy="${n.y}" r="${r}" fill="${fill}" stroke="#0b1424" stroke-width="2.5"></circle>
-      <text x="${n.x}" y="${n.y + r + 18}" text-anchor="middle" font-size="${n.tipo === "conta" ? 13 : 12}" font-weight="${n.tipo === "conta" ? 600 : 400}" fill="#f4f1e8" stroke="#0b1424" stroke-width="4" paint-order="stroke" font-family="Segoe UI, Arial">${esc(String(n.rotulo || "").slice(0, 36))}</text></g>`;
+      <circle class="no-nucleo" cx="${n.x}" cy="${n.y}" r="${r}" fill="${fill}" stroke="${cg("grafo-fundo")}" stroke-width="2.5"></circle>
+      <text x="${n.x}" y="${n.y + r + 18}" text-anchor="middle" font-size="${n.tipo === "conta" ? 13 : 12}" font-weight="${n.tipo === "conta" ? 600 : 400}" fill="${cg("grafo-texto")}" stroke="${cg("grafo-fundo")}" stroke-width="4" paint-order="stroke" font-family="Segoe UI, Arial">${esc(String(n.rotulo || "").slice(0, 36))}</text></g>`;
   }
   svg += "</g></svg>";
   area.innerHTML = `<div class="grafo-viewport" id="grafo-viewport">
       ${htmlOrgGrafo()}
       ${htmlLegendaGrafo(g)}
-      <div class="grafo-ferramentas"><button type="button" id="gz-mais" title="Aproximar">+</button><button type="button" id="gz-menos" title="Afastar">−</button><button type="button" id="gz-reset" title="Ajustar">⊡</button><button type="button" id="gz-png" title="Baixar PNG">PNG</button><button type="button" id="gz-tela" class="gz-tela" title="Ver o mapa na tela inteira">Tela cheia</button></div>
+      <div class="grafo-ferramentas"><button type="button" id="gz-mais" title="Aproximar">+</button><button type="button" id="gz-menos" title="Afastar">−</button><button type="button" id="gz-reset" title="Ajustar">⊡</button><button type="button" id="gz-png" title="Baixar PNG">PNG</button><button type="button" id="gz-png-branco" title="PNG para relatório">PNG para relatório</button><button type="button" id="gz-tela" class="gz-tela" title="Ver o mapa na tela inteira">Tela cheia</button></div>
       <div class="grafo-detalhe" id="grafo-detalhe">Clique em um círculo ou numa seta para ver os valores.</div>
       ${svg}
     </div>
@@ -1330,7 +1343,8 @@ function desenharGrafo(g) {
   $("#gz-mais").onclick = () => estado.grafoCtrl.mais();
   $("#gz-menos").onclick = () => estado.grafoCtrl.menos();
   $("#gz-reset").onclick = () => estado.grafoCtrl.reset();
-  if ($("#gz-png")) $("#gz-png").onclick = baixarGrafoPng;
+  if ($("#gz-png")) $("#gz-png").onclick = () => baixarGrafoPng();
+  if ($("#gz-png-branco")) $("#gz-png-branco").onclick = () => baixarGrafoPng("relatorio");
   if ($("#gz-tela")) $("#gz-tela").onclick = alternarTelaCheia;
   aplicarTelaCheia();
   const box = $("#grafo-detalhe");
@@ -1339,7 +1353,7 @@ function desenharGrafo(g) {
     const de = id[a.de], para = id[a.para];
     box.classList.add("caixa-seta");
     box.innerHTML = `<b>${esc((de && de.rotulo) || "?")} → ${esc((para && para.rotulo) || "?")}</b>
-      <div style="font-size:18px;margin:6px 0;color:#e8d09a">${esc(a.valor_fmt)}</div>
+      <div style="font-size:18px;margin:6px 0;color:var(--pendente)">${esc(a.valor_fmt)}</div>
       <span class="mini">${a.n} lançamento(s)${a.nd ? " · parcelas não distribuídas" : ""}</span>`;
   };
   $$("#svg-grafo .aresta-hit").forEach((el) => {
@@ -1365,13 +1379,13 @@ function desenharGrafo(g) {
 }
 $("#gf-busca").addEventListener("input", () => destacarGrafo($("#gf-busca").value));
 $("#btn-grafo").onclick = () => gerarGrafo().catch((e) => { $("#grafo-area").innerHTML = `<div class="erro">${esc(e.message)}</div>`; });
-function baixarGrafoPng() {
+function baixarGrafoPng(fundo) {
   const svg = $("#svg-grafo"); if (!svg) return alert("Aguarde o grafo aparecer (ou importe um extrato).");
   const img = new Image();
   img.onload = () => {
     const c = document.createElement("canvas");
     c.width = svg.viewBox.baseVal.width; c.height = svg.viewBox.baseVal.height;
-    const x = c.getContext("2d"); x.fillStyle = "#0b1424"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0);
+    const x = c.getContext("2d"); x.fillStyle = fundo === "relatorio" ? cg("relatorio-fundo") : (fundo || cg("grafo-fundo")); x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0);
     const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = "grafo.png"; a.click();
   };
   img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(svg));
@@ -1489,7 +1503,7 @@ async function revisarCaixas(pid, fid) {
     const img = $("#cx-img");
     // OCR é feito a 300 dpi e a imagem exibida é gerada a 150 dpi.
     const fator = img.clientWidth / (img.naturalWidth * 2);
-    $("#cx-sobre").innerHTML = r.palavras.map((w) => `<div data-w="${w.id}" title="${esc(w.texto)} (${Math.round(w.confianca)}%)" style="position:absolute;left:${w.x * fator}px;top:${w.y * fator}px;width:${w.w * fator}px;height:${w.h * fator}px;border:1px solid ${w.confianca < 70 ? "#e00" : "rgba(0,120,0,.4)"};cursor:pointer"></div>`).join("");
+    $("#cx-sobre").innerHTML = r.palavras.map((w) => `<div data-w="${w.id}" title="${esc(w.texto)} (${Math.round(w.confianca)}%)" style="position:absolute;left:${w.x * fator}px;top:${w.y * fator}px;width:${w.w * fator}px;height:${w.h * fator}px;border:1px solid ${w.confianca < 70 ? cg("debito") : "rgba(0,120,0,.4)"};cursor:pointer"></div>`).join("");
     $$("#cx-sobre div").forEach((d) => (d.onclick = () => { const w = r.palavras.find((x) => x.id === +d.dataset.w); const novo = prompt(`Texto reconhecido: "${w.texto}" (${Math.round(w.confianca)}%). Correção:`, w.texto_corrigido || w.texto); if (novo != null) { correcoes[w.id] = novo; d.style.background = "rgba(255,230,0,.3)"; } }));
   };
   $("#cx-salvar").onclick = async () => { await api("POST", `/api/paginas/${pid}/revisar`, { correcoes: Object.entries(correcoes).map(([id, texto]) => ({ id, texto })) }); $("#modal").classList.add("oculto"); $("#btn-doc").click(); };
@@ -1500,7 +1514,7 @@ const ev = { img: null, formas: [], desenhando: null };
 const cv = $("#ev-canvas"), ctx = cv.getContext("2d");
 function redesenhar() {
   ctx.clearRect(0, 0, cv.width, cv.height);
-  if (ev.img) ctx.drawImage(ev.img, 0, 0, cv.width, cv.height); else { ctx.fillStyle = "#f4f6f9"; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = "#777"; ctx.fillText("Carregue uma página/imagem ou cole uma captura (Ctrl+V).", 20, 30); }
+  if (ev.img) ctx.drawImage(ev.img, 0, 0, cv.width, cv.height); else { ctx.fillStyle = cg("superficie"); ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = cg("texto-2"); ctx.fillText("Carregue uma página/imagem ou cole uma captura (Ctrl+V).", 20, 30); }
   for (const f of ev.formas.concat(ev.desenhando ? [ev.desenhando] : [])) {
     ctx.strokeStyle = f.cor; ctx.lineWidth = Math.max(3, cv.width / 400);
     ctx.beginPath();
@@ -1953,6 +1967,28 @@ async function verificarAtualizacao(manual) {
 $("#btn-atu").onclick = () => verificarAtualizacao(true);
 
 // ------------------------------------------------------------------ início
+document.querySelectorAll(".tema [data-tema]").forEach((b) => (b.onclick = () => Tema.definir(b.dataset.tema)));
+function pintarTema() {
+  const m = (typeof Tema !== "undefined" && Tema.modo) ? Tema.modo() : "auto";
+  document.querySelectorAll(".tema [data-tema]").forEach((b) => b.classList.toggle("ativa", b.dataset.tema === m));
+}
+pintarTema();
+document.addEventListener("tema-mudou", pintarTema);
+if ($("#cal-mov")) estado.calMov = Calendario.criar($("#cal-mov"), { origem: "lancamentos", de: $("#f-data-ini"), ate: $("#f-data-fim"), aoMudar() { if (estado.caso) pesquisar().catch(() => {}); } });
+if ($("#cal-grafo")) estado.calGrafo = Calendario.criar($("#cal-grafo"), { origem: "lancamentos", de: $("#gf-data-ini"), ate: $("#gf-data-fim"), aoMudar() { if (estado.caso) gerarGrafo().catch(() => {}); } });
+document.querySelectorAll(".cartao.valores-extrato").forEach((c) => {
+  const chave = c.closest("#aba-grafo") ? "grafo" : "movimentacoes";
+  ligarRecolher(c, chave, () => "Os valores marcados continuam valendo.");
+});
+$$("#sub-mapa [data-sub]").forEach((b) => (b.onclick = async () => {
+  $$("#sub-mapa [data-sub]").forEach((x) => x.classList.toggle("ativa", x === b));
+  ["mapa", "acessos", "ips", "oficios"].forEach((n) => { const el = $("#sub-mapa-" + n); if (el) el.classList.toggle("oculto", n !== b.dataset.sub); });
+  if (b.dataset.sub === "mapa" && Telas.mapa) await Telas.mapa();
+  if (b.dataset.sub === "acessos") await carregarAcessos();
+  if (b.dataset.sub === "ips" && Telas.ips) await Telas.ips();
+  if (b.dataset.sub === "oficios" && Telas.oficios) Telas.oficios();
+}));
+api("GET", "/api/bancos").then((r) => { Object.assign(BANCOS_SELO, r.selos || {}); }).catch(() => {});
 (async () => {
   const e = await api("GET", "/api/estado");
   $("#versao").textContent = "v" + e.versao;

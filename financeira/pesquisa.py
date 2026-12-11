@@ -656,6 +656,36 @@ def where_lancamentos(b, caso_id, filtros):
     return _where(protocolo.escopo(b, caso_id), filtros)
 
 
+def datas(b, caso_id, origem="tudo"):
+    """Dias que existem no caso, para o calendário. origem: lancamentos, acessos ou tudo."""
+    caso_id = protocolo.escopo(b, caso_id)
+    por = {}
+
+    def dia(chave):
+        return por.setdefault(chave, {"data": chave, "n_lanc": 0, "cred": 0, "deb": 0, "n_acessos": 0, "n_geo": 0})
+
+    if origem in ("lancamentos", "tudo"):
+        w, par = _where(caso_id, {})
+        for r in b.q("SELECT l.data AS d, "
+                     "SUM(CASE WHEN l.situacao='aceito' AND l.natureza='C' THEN 1 ELSE 0 END) AS nc, "
+                     "SUM(CASE WHEN l.situacao='aceito' AND l.natureza='D' THEN 1 ELSE 0 END) AS nd, "
+                     "COALESCE(SUM(CASE WHEN l.situacao='aceito' AND l.natureza='C' THEN l.valor_centavos END),0) AS cred, "
+                     "COALESCE(SUM(CASE WHEN l.situacao='aceito' AND l.natureza='D' THEN l.valor_centavos END),0) AS deb, "
+                     "COUNT(*) AS n FROM lancamentos l WHERE %s AND l.data IS NOT NULL AND l.data!='' GROUP BY l.data" % w, par):
+            item = dia(r["d"])
+            item["n_lanc"] = r["n"]
+            item["cred"] = r["cred"]
+            item["deb"] = r["deb"]
+    if origem in ("acessos", "tudo"):
+        w, par = _where_acessos(caso_id, {})
+        for r in b.q("SELECT a.data AS d, COUNT(*) AS n, SUM(CASE WHEN a.lat_num IS NOT NULL THEN 1 ELSE 0 END) AS geo "
+                     "FROM acessos a WHERE %s AND a.data IS NOT NULL AND a.data!='' GROUP BY a.data" % w, par):
+            item = dia(r["d"])
+            item["n_acessos"] = r["n"]
+            item["n_geo"] = r["geo"] or 0
+    return [por[k] for k in sorted(por)]
+
+
 def where_acessos(b, caso_id, filtros):
     """(SQL, parâmetros) dos acessos, IPs e geolocalizações. A tabela tem o apelido `a`."""
     return _where_acessos(protocolo.escopo(b, caso_id), filtros)

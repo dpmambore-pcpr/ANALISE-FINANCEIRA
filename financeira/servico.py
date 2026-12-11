@@ -184,6 +184,12 @@ class App:
         if f["tipo"] in ("delimitado", "xlsx"):
             p = adaptadores.previa(self.b, cam, f["tipo"], aba, linha_cabecalho)
             p["tipo_arquivo"] = f["tipo"]
+            from . import reconhecimento
+            rec = reconhecimento.avaliar(self.b, p.get("cabecalho") or [], f.get("nome_original") or "", f.get("caminho_no_pacote"))
+            p["reconhecimento"] = rec
+            if rec.get("confianca") == "alta" and rec.get("adaptador") in adaptadores.CAMPOS and rec.get("mapeamento"):
+                p["tipo_sugerido"] = rec["adaptador"]
+                p["sugestoes"][rec["adaptador"]] = dict(p["sugestoes"].get(rec["adaptador"], {}), **rec["mapeamento"])
             return p
         if f["tipo"] == "zip":
             return {"tipo_arquivo": "zip", "conteudo": self.conteudo_zip(fonte_id)}

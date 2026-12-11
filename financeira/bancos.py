@@ -251,3 +251,57 @@ def rotulo_conta(valor):
 
 def rotulo_conta_partes(banco, agencia, conta):
     return "%s | ag %s | conta %s" % (rotulo_banco(banco or "?"), agencia or "?", conta or "?")
+
+
+# Selo mostrado ao lado do nome. A cor do texto dos bancos conhecidos é a da marca;
+# nos demais, sai da luminância para continuar legível.
+_SELOS = {
+    "001": ("BB", "#F9DD16", "#0038A8"),
+    "104": ("CEF", "#005CA9", "#FFFFFF"),
+    "237": ("BRA", "#CC092F", "#FFFFFF"),
+    "341": ("ITAÚ", "#EC7000", "#FFFFFF"),
+    "033": ("SAN", "#EC0000", "#FFFFFF"),
+    "260": ("NU", "#820AD1", "#FFFFFF"),
+    "077": ("INT", "#FF7A00", "#1F2433"),
+    "336": ("C6", "#242424", "#FFFFFF"),
+    "323": ("MP", "#00B1EA", "#1F2433"),
+    "380": ("PIC", "#11C76F", "#1F2433"),
+    "748": ("SIC", "#3FA110", "#FFFFFF"),
+    "756": ("SCB", "#003641", "#FFFFFF"),
+}
+
+
+def _luminancia(cor):
+    h = cor.lstrip("#")
+    if len(h) != 6:
+        return 0
+    def canal(i):
+        c = int(h[i:i + 2], 16) / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = canal(0), canal(2), canal(4)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def texto_sobre(cor):
+    return "#1F2433" if _luminancia(cor) > 0.45 else "#FFFFFF"
+
+
+def selo(valor):
+    """Sigla e cores do quadradinho do banco. None se não houver o que mostrar."""
+    cod = codigo_compe(valor)
+    nome = nome_banco(valor) or (str(valor or "").strip())
+    if cod and cod in _SELOS:
+        sigla, cor, texto = _SELOS[cod]
+    else:
+        base = re.sub(r"[^A-Za-z0-9]", "", nome or (cod or ""))
+        sigla = (base[:2] or "?").upper()
+        n = sum(ord(c) for c in (cod or nome or "0"))
+        cor = "hsl(%d 55%% 42%%)" % (n % 360)
+        texto = "#FFFFFF"
+    if cor.startswith("#") and cod not in _SELOS:
+        texto = texto_sobre(cor)
+    return {"codigo": cod or "", "nome": nome_banco(cod) or nome, "sigla": sigla, "cor": cor, "texto": texto}
+
+
+def catalogo_selos():
+    return {cod: selo(cod) for cod in sorted(set(BANCOS_COMPE) | set(_SELOS))}
