@@ -1,0 +1,8 @@
+Base cartográfica dos contornos das unidades da federação e da lista de municípios.
+
+Fonte: Instituto Brasileiro de Geografia e Estatística (IBGE), malhas e localidades.
+Uso no programa: somente o contorno simplificado das UFs (financeira/web/mapa/br_uf.json)
+e o centro aproximado de cada município (financeira/mapa/municipios.csv).
+Os polígonos completos dos municípios não entram nesta pasta.
+
+Atribuição na tela: "Base cartográfica: IBGE".

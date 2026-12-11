@@ -6,12 +6,22 @@
 <title>Análise Bancária Local</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="estilo.css">
+<script src="tema.js"></script>
+<script src="comum.js" defer></script>
+<script src="calendario.js" defer></script>
+<script src="mapa.js" defer></script>
+<script src="linha_tempo.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
 <header>
   <div class="marca"><b>Análise Bancária Local</b> <span id="versao"></span> <span id="selo-atu" class="selo-atu oculto">desatualizado</span><br><small>Delegacia de Polícia de Mamborê — só neste computador</small></div>
   <div class="topo-dir">
+    <div class="tema" role="group" aria-label="Aparência">
+      <button type="button" data-tema="claro" title="Modo claro">Claro</button>
+      <button type="button" data-tema="escuro" title="Modo escuro">Escuro</button>
+      <button type="button" data-tema="auto" title="Seguir o sistema">Auto</button>
+    </div>
     <button id="btn-atu" class="primario" title="Consulta o GitHub e, se houver versão nova, mostra o aviso e atualiza neste computador. Nenhum dado de caso é enviado.">Atualizar programa</button>
     <label>Seu nome <input id="usuario" placeholder="ex.: João" size="14"></label>
     <label>Caso <select id="caso"></select></label>
@@ -23,14 +33,15 @@
   <button data-aba="importar">1. Importar</button>
   <button data-aba="pesquisar">2. Movimentações</button>
   <button data-aba="grafo">3. Grafo</button>
-  <button data-aba="ia">4. Análise</button>
+  <button data-aba="linha">4. Linha do tempo</button>
+  <button data-aba="acessos">5. Mapa e IPs</button>
+  <button data-aba="ia">6. Análise</button>
   <button data-aba="relatorio">Relatório</button>
   <div class="nav-mais" id="nav-mais">
     <button type="button" id="btn-nav-mais" aria-expanded="false">Mais ▾</button>
     <div class="nav-mais-painel oculto" id="nav-mais-painel">
       <button data-aba="fontes">Fontes (arquivos)</button>
       <button data-aba="geral">Pesquisa geral</button>
-      <button data-aba="acessos">IP / Geolocalização</button>
       <button data-aba="duplicatas">Duplicatas</button>
       <button data-aba="rif">RIF</button>
       <button data-aba="documentos">PDF / OCR</button>
@@ -115,8 +126,9 @@
   </div>
   <div id="facetas" class="facetas"></div>
   <div class="linha-filtros">
-    <label>De <input type="date" id="f-data-ini"></label>
-    <label>Até <input type="date" id="f-data-fim"></label>
+    <input type="hidden" id="f-data-ini">
+    <input type="hidden" id="f-data-fim">
+    <div id="cal-mov"></div>
     <label>Valor mín. <input id="f-vmin" size="9" placeholder="0,00"></label>
     <label>Valor máx. <input id="f-vmax" size="9"></label>
     <label>Texto <input id="f-texto" size="16" placeholder="nome, CPF, histórico"></label>
@@ -138,13 +150,30 @@
   <div id="g-ocorrencias"></div>
 </section>
 
+<section id="aba-linha" class="aba">
+  <h2>4. Linha do tempo</h2>
+  <p class="lead">Cada conta é uma trilha. O crédito sobe, o débito desce. O horário é o de Brasília quando o banco informa o fuso.</p>
+  <div id="linha-raiz"></div>
+</section>
+
 <section id="aba-acessos" class="aba">
-  <h2>Registros de acesso, IP e geolocalização</h2>
-  <p class="nota">Fuso horário e grafia originais preservados. Coordenadas exibidas em gráfico simples, sem mapa da internet. Geolocalização por IP é aproximada.</p>
-  <div id="a-facetas" class="facetas"></div>
-  <button id="btn-acessos" class="primario">Aplicar filtros</button>
-  <div id="a-mapa"></div>
-  <div id="a-tabela"></div>
+  <h2>5. Mapa e IPs</h2>
+  <p class="lead">O mapa usa o contorno do IBGE, neste computador. O ponto do GPS é o que o banco informou. O ponto do IP é só o local aproximado do provedor, não do aparelho.</p>
+  <div class="sub-abas" id="sub-mapa">
+    <button type="button" data-sub="mapa" class="ativa">Mapa</button>
+    <button type="button" data-sub="acessos">Acessos</button>
+    <button type="button" data-sub="ips">IPs e provedores</button>
+    <button type="button" data-sub="oficios">Exportar para ofícios</button>
+  </div>
+  <div id="sub-mapa-mapa"></div>
+  <div id="sub-mapa-acessos" class="oculto">
+    <div id="a-facetas" class="facetas"></div>
+    <button id="btn-acessos" class="primario">Aplicar filtros</button>
+    <div id="a-mapa"></div>
+    <div id="a-tabela"></div>
+  </div>
+  <div id="sub-mapa-ips" class="oculto"></div>
+  <div id="sub-mapa-oficios" class="oculto"></div>
 </section>
 
 <section id="aba-grafo" class="aba">
@@ -166,8 +195,9 @@
     <label><input type="checkbox" id="g-usar-pesquisa"> usar os filtros atuais da aba Movimentações</label>
     <div id="grafo-facetas" class="facetas"></div>
     <div class="linha-filtros">
-      <label>De <input type="date" id="gf-data-ini"></label>
-      <label>Até <input type="date" id="gf-data-fim"></label>
+      <input type="hidden" id="gf-data-ini">
+      <input type="hidden" id="gf-data-fim">
+      <div id="cal-grafo"></div>
       <label>Valor mín. <input id="gf-vmin" size="9" placeholder="0,00"></label>
       <label>Valor máx. <input id="gf-vmax" size="9"></label>
       <label>Texto <input id="gf-texto" size="16" placeholder="nome, CPF"></label>
@@ -246,7 +276,7 @@
 </section>
 
 <section id="aba-ia" class="aba">
-  <h2>4. Análise e IA</h2>
+  <h2>6. Análise e IA</h2>
   <p class="lead">A análise preliminar é calculada neste computador. Para usar o ChatGPT, Claude ou Gemini em que você já entra no navegador: o programa copia o texto do caso, abre o site, e você cola (Ctrl+V). Não precisa de chave de API — a assinatura que você já tem no site basta.</p>
 
   <div class="cartao gemini-form">

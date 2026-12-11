@@ -12,6 +12,16 @@ from . import auditoria, identificadores, util
 
 LOTE = 5000
 
+# Adaptadores de outros módulos se registram com @adaptador("nome").
+ADAPTADORES_EXTRAS = {}
+
+
+def adaptador(nome):
+    def dec(f):
+        ADAPTADORES_EXTRAS[nome] = f
+        return f
+    return dec
+
 
 class Importador:
     def __init__(self, b, caso_id, fonte, adaptador, usuario, parametros=None, leiaute=None,
@@ -193,20 +203,47 @@ class Importador:
         return lid
 
     def acesso(self, d):
+        """Acesso, IP, geolocalização ou evento de sessão. Nunca vira lançamento.
+
+        latitude/longitude guardam o texto do banco. lat_num/lon_num é a coordenada já normalizada
+        (None = sem GPS). marcas lista o que o programa corrigiu ou notou.
+        """
+        lat_num, lon_num = d.get("lat_num"), d.get("lon_num")
+        if lat_num is None and lon_num is None and "lat_num" not in d and d.get("latitude") and d.get("longitude"):
+            try:
+                la = float(str(d["latitude"]).replace(",", "."))
+                lo = float(str(d["longitude"]).replace(",", "."))
+                if -90 <= la <= 90 and -180 <= lo <= 180 and not (la == 0 and lo == 0):
+                    lat_num, lon_num = la, lo
+            except ValueError:
+                pass
+        marcas, extras = d.get("marcas"), d.get("ips_extras")
+        utc = d.get("data_hora_utc") or util.para_utc(d.get("data"), d.get("hora"), d.get("fuso"))
         cur = self.b.con.execute(
             "INSERT INTO acessos(caso_id, importacao_id, fonte_id, local, linha, data, hora, fuso, data_original, ip, "
             "porta, latitude, longitude, precisao, cidade, uf, pais, endereco, dispositivo, sistema, evento, nome, doc, "
-            "telefone, email, banco, conta, bruto_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "telefone, email, banco, conta, bruto_json, tipo_registro, agencia, lat_num, lon_num, marcas, repeticoes, "
+            "duplicata_de, sessao_id, acao_codigo, status_acao, categoria, canal, hash_dispositivo, ips_extras, data_hora_utc) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (self.caso_id, self.imp_id, self.fonte["id"], d.get("local"), d.get("linha"), d.get("data"), d.get("hora"),
              d.get("fuso"), d.get("data_original"), d.get("ip"), d.get("porta"), d.get("latitude"), d.get("longitude"),
              d.get("precisao"), d.get("cidade"), d.get("uf"), d.get("pais"), d.get("endereco"), d.get("dispositivo"),
              d.get("sistema"), d.get("evento"), d.get("nome"), d.get("doc"), d.get("telefone"), d.get("email"),
-             d.get("banco"), d.get("conta"), util.json_dump(d.get("bruto") or {})))
+             d.get("banco"), d.get("conta"), util.json_dump(d.get("bruto") or {}),
+             d.get("tipo_registro") or "acesso", d.get("agencia"), lat_num, lon_num,
+             util.json_dump(marcas) if marcas else None, d.get("repeticoes"), d.get("duplicata_de"),
+             d.get("sessao_id"), d.get("acao_codigo"), d.get("status_acao"), d.get("categoria"), d.get("canal"),
+             d.get("hash_dispositivo"), util.json_dump(extras) if extras else None, utc))
         aid = cur.lastrowid
         self.rel["acessos"] += 1
         loc, ln = d.get("local"), d.get("linha")
         self._ident("ip", d.get("ip"), "acessos", aid, loc, ln, "acesso")
-        if d.get("latitude") and d.get("longitude"):
+        for extra in extras or []:
+            self._ident("ip", (extra or {}).get("ip"), "acessos", aid, loc, ln, "acesso:cabecalho")
+        if "lat_num" in d:
+            if lat_num is not None and lon_num is not None:
+                self._ident("coordenada", "%.6f,%.6f" % (lat_num, lon_num), "acessos", aid, loc, ln, "acesso")
+        elif d.get("latitude") and d.get("longitude"):
             self._ident("coordenada", "%s,%s" % (d["latitude"], d["longitude"]), "acessos", aid, loc, ln, "acesso")
         if d.get("cidade") or d.get("uf"):
             self._ident("cidade", " / ".join(x for x in (d.get("cidade"), d.get("uf")) if x), "acessos", aid, loc, ln, "acesso")
@@ -220,6 +257,20 @@ class Importador:
         self._passo()
         return aid
 
+    def sessao(self, d):
+        """Sessão do aplicativo do banco. Não é lançamento."""
+        ips = d.get("ips") or []
+        cur = self.b.con.execute(
+            "INSERT INTO sessoes(caso_id, importacao_id, fonte_id, sessao_id_banco, banco, agencia, conta, doc, inicio, fim, "
+            "fuso, inicio_utc, fim_utc, ips_json, dispositivo, sistema, n_eventos, n_autorizacoes, bruto_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (self.caso_id, self.imp_id, self.fonte["id"], d.get("sessao_id_banco"), d.get("banco"), d.get("agencia"),
+             d.get("conta"), d.get("doc"), d.get("inicio"), d.get("fim"), d.get("fuso"), d.get("inicio_utc"),
+             d.get("fim_utc"), util.json_dump(ips), d.get("dispositivo"), d.get("sistema"),
+             d.get("n_eventos") or 0, d.get("n_autorizacoes") or 0, util.json_dump(d.get("bruto") or {})))
+        self.rel["sessoes"] = self.rel.get("sessoes", 0) + 1
+        return cur.lastrowid
+
     def titular(self, d):
         doc_tipo = None
         if d.get("doc"):
@@ -227,13 +278,14 @@ class Importador:
         cur = self.b.con.execute(
             "INSERT INTO titulares(caso_id, importacao_id, fonte_id, remessa_id, local, linha, banco, agencia, conta, "
             "tipo_conta, tipo_vinculo, pessoa_investigada, tipo_pessoa, doc, doc_tipo, nome, endereco, cidade, uf, cep, "
-            "telefone, email, dispositivo, data_inicio, data_fim, bruto_json) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "telefone, email, dispositivo, data_inicio, data_fim, bruto_json, cadastro_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (self.caso_id, self.imp_id, self.fonte["id"], self.remessa_id, d.get("local"), d.get("linha"), d.get("banco"),
              d.get("agencia"), d.get("conta"), d.get("tipo_conta"), d.get("tipo_vinculo"), d.get("pessoa_investigada"),
              d.get("tipo_pessoa"), d.get("doc"), doc_tipo, d.get("nome"), d.get("endereco"), d.get("cidade"),
              d.get("uf"), d.get("cep"), d.get("telefone"), d.get("email"), d.get("dispositivo"), d.get("data_inicio"),
-             d.get("data_fim"), util.json_dump(d.get("bruto") or {})))
+             d.get("data_fim"), util.json_dump(d.get("bruto") or {}),
+             util.json_dump(d["cadastro"]) if d.get("cadastro") else None))
         tid = cur.lastrowid
         self.rel["titulares"] += 1
         loc, ln = d.get("local"), d.get("linha")
@@ -242,7 +294,8 @@ class Importador:
         self._ident("doc", d.get("doc"), "titulares", tid, loc, ln, papel)
         self._ident("banco", d.get("banco"), "titulares", tid, loc, ln, papel)
         self._ident("conta", self._conta_txt(d.get("banco"), d.get("agencia"), d.get("conta")), "titulares", tid, loc, ln, papel)
-        self._ident("telefone", d.get("telefone"), "titulares", tid, loc, ln, papel)
+        for tel in str(d.get("telefone") or "").split(";"):
+            self._ident("telefone", tel.strip(), "titulares", tid, loc, ln, papel)
         for em in str(d.get("email") or "").split(";"):
             self._ident("email", em.strip(), "titulares", tid, loc, ln, papel)
         self._ident("dispositivo", d.get("dispositivo"), "titulares", tid, loc, ln, papel)
@@ -375,8 +428,13 @@ def desfazer(b, importacao_id, usuario, motivo="desfeita pelo usuário"):
         con.execute("DELETE FROM duplicatas WHERE lanc_a IN (SELECT id FROM lancamentos WHERE importacao_id=?) "
                     "OR lanc_b IN (SELECT id FROM lancamentos WHERE importacao_id=?)", (importacao_id, importacao_id))
         con.execute("DELETE FROM partes WHERE lancamento_id IN (SELECT id FROM lancamentos WHERE importacao_id=?)", (importacao_id,))
+        con.execute("DELETE FROM vinculos_lanc_sessao WHERE lancamento_id IN (SELECT id FROM lancamentos WHERE importacao_id=?) "
+                    "OR sessao_id IN (SELECT id FROM sessoes WHERE importacao_id=?)", (importacao_id, importacao_id))
         con.execute("DELETE FROM lancamentos WHERE importacao_id=?", (importacao_id,))
         con.execute("DELETE FROM acessos WHERE importacao_id=?", (importacao_id,))
+        con.execute("DELETE FROM sessoes WHERE importacao_id=?", (importacao_id,))
+        con.execute("DELETE FROM agencias_ref WHERE importacao_id=?", (importacao_id,))
+        con.execute("DELETE FROM contas_ref WHERE importacao_id=?", (importacao_id,))
         con.execute("DELETE FROM titulares WHERE importacao_id=?", (importacao_id,))
         con.execute("DELETE FROM ocorrencias_ident WHERE importacao_id=?", (importacao_id,))
         con.execute("UPDATE importacoes SET estado='desfeita' WHERE id=?", (importacao_id,))

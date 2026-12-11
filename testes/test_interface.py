@@ -18,14 +18,18 @@ def _ler(nome):
 
 class TestInterfaceArquivos(unittest.TestCase):
     def test_versao(self):
-        self.assertEqual(VERSAO, "3.4.11")
+        self.assertEqual(VERSAO, "3.5.0")
 
     def test_html_fluxo_simples(self):
         html = _ler("index.html")
         self.assertIn("1. Importar", html)
         self.assertIn("2. Movimentações", html)
         self.assertIn("3. Grafo", html)
-        self.assertIn("4. Análise", html)
+        self.assertIn("4. Linha do tempo", html)
+        self.assertIn("5. Mapa e IPs", html)
+        self.assertIn("6. Análise", html)
+        self.assertIn('data-tema="escuro"', html)
+        self.assertIn('src="tema.js"', html)
         self.assertIn('id="nav-mais"', html)
         self.assertIn("Clique para escolher os arquivos", html)
         self.assertIn('id="imp-arquivo" multiple', html)

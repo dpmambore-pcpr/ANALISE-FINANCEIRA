@@ -18,14 +18,15 @@ class TestPesquisa(CasoTeste):
     def test_facetas_listam_todas_as_opcoes(self):
         importar_dois_extratos(self)
         facs = {f["chave"]: f for f in pesquisa.facetas(self.app.b, self.caso, {})}
-        docs = {v["valor"] for v in facs["pessoa_doc"]["valores"]}
-        self.assertEqual(docs, {cpf(1), cpf(2), cpf(3), cpf(4), cpf(5)})
-        enviou = {v["rotulo"] for v in facs["origem_nome"]["valores"]}
-        recebeu = {v["rotulo"] for v in facs["destino_nome"]["valores"]}
-        self.assertIn("PESSOA ALFA", enviou)
-        self.assertIn("PESSOA BETA", recebeu)
-        self.assertIn("Quem enviou o dinheiro - nome", facs["origem_nome"]["rotulo"])
-        self.assertIn("recebedor", facs["destino_nome"]["rotulo"])
+        docs = {v["valor"] for v in facs["pessoa"]["valores"]}
+        self.assertEqual(docs, {"doc:" + cpf(n) for n in (1, 2, 3, 4, 5)})
+        self.assertTrue(all(" — " in v["rotulo"] for v in facs["pessoa"]["valores"]))
+        enviou = {v["rotulo"] for v in facs["origem_pessoa"]["valores"]}
+        recebeu = {v["rotulo"] for v in facs["destino_pessoa"]["valores"]}
+        self.assertTrue(any(r.startswith("PESSOA ALFA —") for r in enviou))
+        self.assertTrue(any(r.startswith("PESSOA BETA —") for r in recebeu))
+        self.assertIn("Quem enviou o dinheiro", facs["origem_pessoa"]["rotulo"])
+        self.assertIn("recebedor", facs["destino_pessoa"]["rotulo"])
         self.assertEqual({v["valor"] for v in facs["banco"]["valores"]}, {"BANCO FICTICIO", "BANCO EXEMPLO"})
         self.assertIn("alfa@exemplo.invalid", {v["valor"] for v in facs["pix"]["valores"]})
         self.assertEqual({v["valor"] for v in facs["mes"]["valores"]}, {"2026-03"})

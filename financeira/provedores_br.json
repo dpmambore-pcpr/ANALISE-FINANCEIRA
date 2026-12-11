@@ -1,0 +1,11 @@
+[
+  {"asn": 26599, "nome": "Telefônica Brasil (Vivo)", "conferir": true},
+  {"asn": 18881, "nome": "Telefônica Brasil (Vivo)", "conferir": true},
+  {"asn": 27699, "nome": "Telefônica Brasil (Vivo)", "conferir": true},
+  {"asn": 28573, "nome": "Claro", "conferir": true},
+  {"asn": 4230, "nome": "Claro", "conferir": true},
+  {"asn": 26615, "nome": "TIM", "conferir": true},
+  {"asn": 7738, "nome": "Oi", "conferir": true},
+  {"asn": 8167, "nome": "Oi", "conferir": true},
+  {"asn": 16735, "nome": "Algar", "conferir": true}
+]
