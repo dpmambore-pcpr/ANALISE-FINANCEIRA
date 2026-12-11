@@ -174,7 +174,7 @@ class TestServidor(CasoTeste):
         r = json.loads(corpo)
         self.assertEqual(r["totais"]["creditos_fmt"], "R$ 1.000,00")
         st, corpo, _ = self.req("/api/casos/%d/facetas" % self.caso, {"filtros": {}})
-        self.assertIn("pessoa_doc", [f["chave"] for f in json.loads(corpo)])
+        self.assertIn("pessoa", [f["chave"] for f in json.loads(corpo)])
         st, corpo, cab = self.req("/api/casos/%d/relatorio" % self.caso, {"formato": "docx", "filtros": {}})
         self.assertEqual(st, 200)
         self.assertTrue(corpo.startswith(b"PK"))

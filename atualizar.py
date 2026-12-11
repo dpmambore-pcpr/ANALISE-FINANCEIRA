@@ -32,7 +32,7 @@ RAIZ = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(RAIZ, "atualizacao.json")
 GERENCIADOS = ["financeira", "ferramentas", "testes", "exemplos", "docs", ".github", "vendor", "licencas", "instalador"]
 ARQUIVOS_RAIZ = re.compile(r"^[^/]+\.(py|bat|sh|txt|md|json)$|^\.gitignore$", re.I)
-PROTEGIDOS = {"dados", "runtime_windows", "runtime_linux", "ollama", "modelos_ollama", "ferramentas_ocr", "backup_versoes",
+PROTEGIDOS = {"dados", "dados_ref", "runtime_windows", "runtime_linux", "ollama", "modelos_ollama", "ferramentas_ocr", "backup_versoes",
               "configuracao_local.json", "relatorios_gerados"}
 HOSTS = {"codeload.github.com", "github.com", "api.github.com", "objects.githubusercontent.com", "raw.githubusercontent.com"}
 

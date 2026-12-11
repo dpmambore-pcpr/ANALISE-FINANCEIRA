@@ -4,7 +4,9 @@ import os
 import sqlite3
 import threading
 
-ESQUEMA_VERSAO = 3
+from . import util
+
+ESQUEMA_VERSAO = 4
 
 ESQUEMA = r"""
 CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT);
@@ -199,7 +201,77 @@ CREATE TABLE IF NOT EXISTS ia_mensagens (
   id INTEGER PRIMARY KEY, conversa_id INTEGER NOT NULL REFERENCES ia_conversas(id),
   papel TEXT NOT NULL, texto TEXT NOT NULL, alcance_json TEXT, modelo TEXT, em TEXT
 );
+
+CREATE TABLE IF NOT EXISTS sessoes (
+  id INTEGER PRIMARY KEY, caso_id INTEGER NOT NULL, importacao_id INTEGER, fonte_id INTEGER NOT NULL,
+  sessao_id_banco TEXT, banco TEXT, agencia TEXT, conta TEXT, doc TEXT,
+  inicio TEXT, fim TEXT, fuso TEXT, inicio_utc TEXT, fim_utc TEXT,
+  ips_json TEXT, dispositivo TEXT, sistema TEXT,
+  n_eventos INTEGER DEFAULT 0, n_autorizacoes INTEGER DEFAULT 0, bruto_json TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_sessoes_caso ON sessoes(caso_id, sessao_id_banco);
+
+CREATE TABLE IF NOT EXISTS vinculos_lanc_sessao (
+  id INTEGER PRIMARY KEY, caso_id INTEGER NOT NULL, lancamento_id INTEGER NOT NULL,
+  sessao_id INTEGER, acesso_id INTEGER, metodo TEXT NOT NULL, delta_segundos INTEGER,
+  confianca TEXT, ip TEXT, porta TEXT, detalhe_json TEXT, criado_em TEXT,
+  UNIQUE (lancamento_id, sessao_id, metodo)
+);
+CREATE INDEX IF NOT EXISTS ix_vinc_lanc ON vinculos_lanc_sessao(caso_id, lancamento_id);
+
+CREATE TABLE IF NOT EXISTS ip_info (
+  ip TEXT PRIMARY KEY, versao INTEGER, classe TEXT, publico INTEGER, prefixo64 TEXT,
+  asn INTEGER, as_nome TEXT, provedor TEXT, pais TEXT, uf TEXT, cidade TEXT,
+  lat REAL, lon REAL, raio_km REAL, fonte TEXT, consultado_em TEXT, detalhe_json TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ref_bases (
+  nome TEXT PRIMARY KEY, arquivo TEXT, sha256 TEXT, carregado_em TEXT, linhas INTEGER,
+  licenca TEXT, atribuicao TEXT, detalhe_json TEXT
+);
+CREATE TABLE IF NOT EXISTS ref_ip_asn (
+  versao INTEGER NOT NULL, ini TEXT NOT NULL, fim TEXT NOT NULL, asn INTEGER, pais TEXT, nome TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_ref_ip_asn ON ref_ip_asn(versao, ini);
+CREATE TABLE IF NOT EXISTS ref_ip_cidade (
+  versao INTEGER NOT NULL, ini TEXT NOT NULL, fim TEXT NOT NULL, pais TEXT, uf TEXT, cidade TEXT,
+  lat REAL, lon REAL
+);
+CREATE INDEX IF NOT EXISTS ix_ref_ip_cidade ON ref_ip_cidade(versao, ini);
+
+CREATE TABLE IF NOT EXISTS agencias_ref (
+  id INTEGER PRIMARY KEY, caso_id INTEGER NOT NULL, importacao_id INTEGER, fonte_id INTEGER,
+  local TEXT, linha INTEGER, banco TEXT, agencia TEXT, nome TEXT, endereco TEXT, cidade TEXT, uf TEXT,
+  pais TEXT, cep TEXT, cep_original TEXT, telefone TEXT, data_inicio TEXT, data_fim TEXT, bruto_json TEXT
+);
+CREATE TABLE IF NOT EXISTS contas_ref (
+  id INTEGER PRIMARY KEY, caso_id INTEGER NOT NULL, importacao_id INTEGER, fonte_id INTEGER,
+  local TEXT, linha INTEGER, banco TEXT, agencia TEXT, conta TEXT, tipo_conta TEXT,
+  data_abertura TEXT, data_encerramento TEXT, bruto_json TEXT
+);
 """
+
+# Só ADD COLUMN: um banco antigo continua abrindo e não perde nada.
+COLUNAS_NOVAS = {
+    "fontes": [("papel", "TEXT"), ("container_fonte_id", "INTEGER"), ("sha256_container", "TEXT"),
+               ("reconhecimento_json", "TEXT")],
+    "casos": [("protocolo", "TEXT"), ("numero", "INTEGER"), ("inscricao", "TEXT"), ("conjunto_json", "TEXT")],
+    "lancamentos": [("hora_inferida", "TEXT"), ("hora_inferida_metodo", "TEXT")],
+    "acessos": [
+        ("tipo_registro", "TEXT"),
+        ("agencia", "TEXT"),
+        ("lat_num", "REAL"), ("lon_num", "REAL"),
+        ("marcas", "TEXT"),
+        ("repeticoes", "INTEGER"),
+        ("duplicata_de", "INTEGER"),
+        ("sessao_id", "TEXT"), ("acao_codigo", "TEXT"), ("status_acao", "TEXT"), ("categoria", "TEXT"),
+        ("canal", "TEXT"), ("hash_dispositivo", "TEXT"),
+        ("ips_extras", "TEXT"),
+        ("data_hora_utc", "TEXT"),
+    ],
+    "titulares": [("cadastro_json", "TEXT")],
+    "perfis_mapeamento": [("perfil_json", "TEXT")],
+}
 
 _FTS = """
 CREATE VIRTUAL TABLE IF NOT EXISTS conhecimento_fts USING fts5(
@@ -220,6 +292,8 @@ class Banco:
         self.trava = threading.RLock()
         self.con.execute("PRAGMA foreign_keys = ON")
         self.con.execute("PRAGMA journal_mode = DELETE")
+        self.con.create_function("norm_nome", 1, lambda t: util.normalizar_nome(t) or "")
+        self.con.create_function("norm_doc", 1, lambda t: util.norm_doc(t) or "")
         self.fts = False
         self._migrar()
 
@@ -231,14 +305,13 @@ class Banco:
                 self.fts = True
             except sqlite3.OperationalError:
                 self.fts = False
-            cols = [r["name"] for r in self.con.execute("PRAGMA table_info(fontes)").fetchall()]
-            if "papel" not in cols:
-                self.con.execute("ALTER TABLE fontes ADD COLUMN papel TEXT")
-            ccols = [r["name"] for r in self.con.execute("PRAGMA table_info(casos)").fetchall()]
-            for col, tip in (("protocolo", "TEXT"), ("numero", "INTEGER"), ("inscricao", "TEXT"),
-                             ("conjunto_json", "TEXT")):
-                if col not in ccols:
-                    self.con.execute("ALTER TABLE casos ADD COLUMN %s %s" % (col, tip))
+            for tabela, colunas in COLUNAS_NOVAS.items():
+                existentes = {r["name"] for r in self.con.execute("PRAGMA table_info(%s)" % tabela).fetchall()}
+                for col, tip in colunas:
+                    if col not in existentes:
+                        self.con.execute("ALTER TABLE %s ADD COLUMN %s %s" % (tabela, col, tip))
+            self.con.execute("CREATE INDEX IF NOT EXISTS ix_acessos_caso ON acessos(caso_id, data, hora)")
+            self.con.execute("CREATE INDEX IF NOT EXISTS ix_acessos_sessao ON acessos(caso_id, sessao_id)")
             self.con.execute(
                 "INSERT OR REPLACE INTO meta(chave, valor) VALUES ('esquema_versao', ?)", (str(ESQUEMA_VERSAO),))
 

@@ -246,6 +246,8 @@ class App:
                 documentos.extrair_texto_livre(imp, cam)
                 papel = opcoes.get("papel") or "documento"
                 imp.b.con.execute("UPDATE fontes SET papel=? WHERE id=?", (papel, f["id"]))
+            elif adaptador in importacao.ADAPTADORES_EXTRAS:
+                importacao.ADAPTADORES_EXTRAS[adaptador](imp, cam, f, mapeamento, opcoes, self)
             else:
                 raise ValueError("adaptador desconhecido: %s" % adaptador)
         except Exception as e:

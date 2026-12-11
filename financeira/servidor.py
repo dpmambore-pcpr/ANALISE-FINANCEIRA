@@ -19,6 +19,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (VERSAO, adaptadores, analise, auditoria, conciliacao, conhecimento, documentos, fontes, gemini, grafo, ia,
                nuvem, pesquisa, relatorio, rif, servico, util)
+from .rotas import ROTAS, rota
+
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("image/svg+xml", ".svg")
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -54,16 +58,6 @@ class Tarefas:
 
     def obter(self, tid):
         return self.itens.get(tid)
-
-
-ROTAS = []
-
-
-def rota(metodo, padrao):
-    def dec(f):
-        ROTAS.append((metodo, re.compile("^" + padrao + "$"), f))
-        return f
-    return dec
 
 
 class Manipulador(BaseHTTPRequestHandler):

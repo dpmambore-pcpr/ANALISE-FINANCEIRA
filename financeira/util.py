@@ -354,3 +354,165 @@ def sql_in(campo, caso_id):
     if len(ids) == 1:
         return "%s=?" % campo, ids
     return "%s IN (%s)" % (campo, ",".join("?" * len(ids))), ids
+
+
+# ---------------------------------------------------------------- exibição no formato brasileiro
+# O armazenamento continua ISO (AAAA-MM-DD). Só a exibição muda.
+
+MESES_ABREV = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+FUSO_BRASILIA_MIN = -180
+SEM_FUSO = "fuso não informado"
+_RE_FUSO = re.compile(r"^(?:UTC|GMT)?\s*([+\-\u2212])\s*(\d{1,2})(?::?(\d{2}))?$", re.I)
+
+
+def data_br(data_iso):
+    """'2026-08-11' → '11/08/2026'. Texto que não é data ISO volta como veio."""
+    t = str(data_iso or "").strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", t)
+    if not m:
+        return t
+    return "%s/%s/%s" % (m.group(3), m.group(2), m.group(1))
+
+
+def mes_br(mes_iso):
+    """'2026-08' (ou uma data ISO) → 'ago/2026'."""
+    m = re.match(r"^(\d{4})-(\d{2})(?:-\d{2}.*)?$", str(mes_iso or "").strip())
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return str(mes_iso or "")
+    return "%s/%s" % (MESES_ABREV[int(m.group(2)) - 1], m.group(1))
+
+
+def fuso_minutos(fuso):
+    """Minutos em relação ao UTC, ou None quando o fuso não foi informado."""
+    t = str(fuso or "").strip()
+    if not t:
+        return None
+    if t.upper() in ("Z", "UTC", "GMT", "UTC0", "UTC+0", "UTC-0", "GMT+0", "GMT-0"):
+        return 0
+    m = _RE_FUSO.match(t)
+    if not m:
+        return None
+    h, mi = int(m.group(2)), int(m.group(3) or 0)
+    if h > 14 or mi > 59:
+        return None
+    total = h * 60 + mi
+    return total if m.group(1) == "+" else -total
+
+
+def fuso_rotulo(minutos):
+    """-180 → 'UTC−03:00'."""
+    if minutos is None:
+        return SEM_FUSO
+    sinal = "+" if minutos >= 0 else "\u2212"
+    return "UTC%s%02d:%02d" % (sinal, abs(minutos) // 60, abs(minutos) % 60)
+
+
+def _momento(data_iso, hora):
+    try:
+        return _dt.datetime.strptime("%s %s" % (str(data_iso)[:10], (hora or "00:00:00")[:8]), "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def para_utc(data_iso, hora, fuso):
+    """'2026-08-11', '08:29:24', 'UTC-03:00' → '2026-08-11T11:29:24Z'. None se faltar hora ou fuso."""
+    minutos = fuso_minutos(fuso)
+    if minutos is None or not hora:
+        return None
+    dtv = _momento(data_iso, hora)
+    if dtv is None:
+        return None
+    return (dtv - _dt.timedelta(minutes=minutos)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def em_brasilia(data_iso, hora, fuso):
+    """(data ISO, hora, convertido). Converte para Brasília quando o fuso é conhecido."""
+    minutos = fuso_minutos(fuso)
+    if minutos is None or not hora:
+        return data_iso, hora, False
+    dtv = _momento(data_iso, hora)
+    if dtv is None:
+        return data_iso, hora, False
+    dtv = dtv + _dt.timedelta(minutes=FUSO_BRASILIA_MIN - minutos)
+    return dtv.strftime("%Y-%m-%d"), dtv.strftime("%H:%M:%S"), True
+
+
+def data_hora_br(data_iso, hora=None, fuso=None):
+    """'11/08/2026 08:29:24 (UTC−03:00)'. Sem fuso: avisa, sem presumir."""
+    if not data_iso:
+        return ""
+    if not hora:
+        return data_br(data_iso)
+    d, h, convertido = em_brasilia(data_iso, hora, fuso)
+    return "%s %s (%s)" % (data_br(d), h, fuso_rotulo(FUSO_BRASILIA_MIN) if convertido else SEM_FUSO)
+
+
+SEM_DOC = "sem CPF/CNPJ"
+
+
+def rotulo_documento(doc):
+    """CPF/CNPJ formatado. Dígito errado ganha '(CPF inválido)'. Mascarado fica como veio."""
+    tipo, norm = classificar_documento(doc)
+    if tipo == "vazio":
+        return ""
+    if tipo in ("cpf", "cnpj"):
+        return formatar_documento(norm)
+    if tipo == "cpf_dv_invalido":
+        return "%s (CPF inválido)" % formatar_documento(norm)
+    if tipo == "cnpj_dv_invalido":
+        return "%s (CNPJ inválido)" % formatar_documento(norm)
+    return str(doc).strip()
+
+
+def formatar_pessoa(nome, doc):
+    """'NOME — 000.000.000-00'. Sem documento: 'NOME — sem CPF/CNPJ'."""
+    n = str(nome or "").strip()
+    d = rotulo_documento(doc)
+    if not n:
+        return d or "(nome não informado)"
+    return "%s — %s" % (n, d or SEM_DOC)
+
+
+def _sem_zeros(texto):
+    d = so_digitos(texto)
+    return d.lstrip("0") or ("0" if d else "")
+
+
+def chave_conta(banco, agencia, conta, dv=None):
+    """Mesma conta escrita de formas diferentes: ignora zeros à esquerda e o dígito, se informado."""
+    c = str(conta or "").strip()
+    if dv is None and "-" in c:
+        c, _, dv = c.rpartition("-")
+    num = _sem_zeros(c)
+    if dv is not None and str(dv).strip() != "" and "-" not in str(conta or "") and num.endswith(str(dv).strip()):
+        num = num[:-len(str(dv).strip())] or "0"
+    b = so_digitos(banco)
+    return ((b.lstrip("0") or "0").zfill(3) if b else "", _sem_zeros(agencia), num)
+
+
+def casar_conta(banco_a, agencia_a, conta_a, banco_b, agencia_b, conta_b):
+    """'igual', 'SIMBA com DV' (o dígito veio colado no fim) ou None."""
+    a, b = chave_conta(banco_a, agencia_a, conta_a), chave_conta(banco_b, agencia_b, conta_b)
+    if a[0] and b[0] and a[0] != b[0]:
+        return None
+    if a[1] and b[1] and a[1] != b[1]:
+        return None
+    if not a[2] or not b[2]:
+        return None
+    if a[2] == b[2]:
+        return "igual"
+    cru_a, cru_b = _sem_zeros(conta_a), _sem_zeros(conta_b)
+    if len(cru_a) == len(cru_b) + 1 and cru_a[:-1] == cru_b:
+        return "SIMBA com DV"
+    if len(cru_b) == len(cru_a) + 1 and cru_b[:-1] == cru_a:
+        return "SIMBA com DV"
+    return None
+
+
+def formatar_cep(texto):
+    """'1310100' → '01310-100'. Inválido volta como veio."""
+    d = so_digitos(texto)
+    if not d or len(d) > 8 or len(d) < 5:
+        return str(texto or "").strip()
+    d = d.zfill(8)
+    return "%s-%s" % (d[:5], d[5:])

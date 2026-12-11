@@ -19,18 +19,14 @@ FACETAS = [
     ("natureza", "Natureza (entrou ou saiu)", "l", "COALESCE(l.natureza,'(sem natureza)')", None, None),
     ("valor", "Valor", "l", "COALESCE(CAST(l.valor_centavos AS TEXT),'(sem valor)')", None, None),
     ("situacao", "Situação na importação", "l", "l.situacao", None, None),
-    ("pessoa_doc", "CPF/CNPJ (titular, quem enviou ou quem recebeu)", "u_doc", None, None, None),
-    ("pessoa_nome", "Nome (titular, quem enviou ou quem recebeu)", "u_nome", None, None, None),
-    ("titular_doc", "Titular da conta - CPF/CNPJ", "l", "COALESCE(l.titular_doc_norm,'(não informado)')", "MIN(COALESCE(l.titular_doc,'(não informado)'))", None),
-    ("titular_nome", "Titular da conta - nome", "l", "COALESCE(l.titular_nome_norm,'(não informado)')", "MIN(COALESCE(l.titular_nome,'(não informado)'))", None),
+    ("pessoa", "Pessoa (nome e CPF/CNPJ)", "u_pessoa", None, None, None),
+    ("titular", "Titular da conta", "u_pessoa", None, None, "titular"),
     ("conta", "Conta do extrato (banco/agência/conta)", "l", "COALESCE(l.banco,'?')||' | ag '||COALESCE(l.agencia,'?')||' | conta '||COALESCE(l.conta,'?')", None, None),
     ("banco", "Banco da conta do extrato", "l", "COALESCE(l.banco,'(não informado)')", None, None),
-    ("origem_doc", "Quem enviou o dinheiro - CPF/CNPJ", "p", "COALESCE(p.doc_norm,'(não informado)')", "MIN(COALESCE(p.doc,'(não informado)'))", "origem"),
-    ("origem_nome", "Quem enviou o dinheiro - nome", "p", "COALESCE(p.nome_norm,'(não informado)')", "MIN(COALESCE(p.nome,'(não informado)'))", "origem"),
+    ("origem_pessoa", "Quem enviou o dinheiro", "u_pessoa", None, None, "origem"),
     ("origem_banco", "Banco de quem enviou", "p", "COALESCE(p.banco,'(não informado)')", None, "origem"),
     ("origem_conta", "Conta de quem enviou", "p", "COALESCE(p.banco,'?')||' | ag '||COALESCE(p.agencia,'?')||' | conta '||COALESCE(p.conta,'?')", None, "origem"),
-    ("destino_doc", "Quem recebeu (recebedor) - CPF/CNPJ", "p", "COALESCE(p.doc_norm,'(não informado)')", "MIN(COALESCE(p.doc,'(não informado)'))", "destino"),
-    ("destino_nome", "Quem recebeu (recebedor) - nome", "p", "COALESCE(p.nome_norm,'(não informado)')", "MIN(COALESCE(p.nome,'(não informado)'))", "destino"),
+    ("destino_pessoa", "Quem recebeu (recebedor)", "u_pessoa", None, None, "destino"),
     ("destino_banco", "Banco de quem recebeu", "p", "COALESCE(p.banco,'(não informado)')", None, "destino"),
     ("destino_conta", "Conta de quem recebeu", "p", "COALESCE(p.banco,'?')||' | ag '||COALESCE(p.agencia,'?')||' | conta '||COALESCE(p.conta,'?')", None, "destino"),
     ("pix", "Chave PIX (da transação, de quem enviou ou de quem recebeu)", "u_pix", None, None, None),
@@ -69,6 +65,76 @@ def _papel(meta):
     return meta[5] if len(meta) > 5 else None
 
 
+def _sem_doc(expr):
+    return "(%s IS NULL OR %s='' OR %s='(não informado)')" % (expr, expr, expr)
+
+
+def _sql_pessoa(escopo, docs, nomes):
+    """Trecho SQL (e parâmetros) que casa o lançamento `l` com pessoas doc:/nome:."""
+    if not docs and not nomes:
+        return "0", []
+
+    def condicao(doc_expr, nome_expr):
+        alt, ap = [], []
+        if docs:
+            alt.append("%s IN (%s)" % (doc_expr, ",".join("?" * len(docs))))
+            ap += list(docs)
+        if nomes:
+            alt.append("(%s AND %s IN (%s))" % (_sem_doc(doc_expr), nome_expr, ",".join("?" * len(nomes))))
+            ap += list(nomes)
+        return "(" + " OR ".join(alt) + ")", ap
+
+    blocos, par = [], []
+    if escopo in (None, "titular"):
+        sql, ap = condicao("l.titular_doc_norm", "l.titular_nome_norm")
+        blocos.append(sql)
+        par += ap
+    if escopo != "titular":
+        sql, ap = condicao("p.doc_norm", "p.nome_norm")
+        papel = " AND p.papel=?" if escopo in ("origem", "destino") else ""
+        blocos.append("EXISTS (SELECT 1 FROM partes p WHERE p.lancamento_id=l.id%s AND %s)" % (papel, sql))
+        if papel:
+            par.append(escopo)
+        par += ap
+    return "(" + " OR ".join(blocos) + ")", par
+
+
+def _sql_nome_legado(escopo, nomes):
+    """Filtro antigo por nome: casa o nome com ou sem CPF/CNPJ."""
+    ph = ",".join("?" * len(nomes))
+    blocos, par = [], []
+    if escopo in (None, "titular"):
+        blocos.append("l.titular_nome_norm IN (%s)" % ph)
+        par += list(nomes)
+    if escopo != "titular":
+        papel = " AND p.papel=?" if escopo in ("origem", "destino") else ""
+        blocos.append("EXISTS (SELECT 1 FROM partes p WHERE p.lancamento_id=l.id%s AND p.nome_norm IN (%s))" % (papel, ph))
+        if papel:
+            par.append(escopo)
+        par += list(nomes)
+    return "(" + " OR ".join(blocos) + ")", par
+
+
+def _dividir_pessoa(vals):
+    docs, nomes = [], []
+    for v in vals or []:
+        t = str(v)
+        if t.startswith("doc:"):
+            docs.append(t[4:])
+        elif t.startswith("nome:"):
+            nomes.append(t[5:])
+    return docs, nomes
+
+
+def _rotulo_filtro_pessoa(v):
+    t = str(v)
+    if t.startswith("doc:"):
+        return util.rotulo_documento(t[4:]) or t
+    if t.startswith("nome:"):
+        return "%s — %s" % (t[5:], util.SEM_DOC)
+    return t
+
+
 def _enfeitar_parte(p):
     p["papel_rotulo"] = ROTULO_PAPEL.get(p.get("papel"), p.get("papel") or "")
     p["banco_rotulo"] = bancos.rotulo_banco(p.get("banco") or "")
@@ -104,6 +170,26 @@ def _where(caso_id, filtros, exceto=None):
         elif tipo == "u_pix":
             cond.append("(l.pix_chave IN (%s) OR EXISTS (SELECT 1 FROM partes p WHERE p.lancamento_id=l.id AND p.pix_chave IN (%s)))" % (ph, ph))
             par += list(vals) * 2
+        elif tipo == "u_pessoa":
+            docs, nomes = _dividir_pessoa(vals)
+            sql, extra = _sql_pessoa(_papel(meta), docs, nomes)
+            cond.append(sql)
+            par += extra
+    # Filtros salvos antes da unificação (CPF e nome em botões separados) continuam valendo.
+    for chave, escopo, campo in (
+            ("pessoa_doc", None, "doc"), ("pessoa_nome", None, "nome"),
+            ("titular_doc", "titular", "doc"), ("titular_nome", "titular", "nome"),
+            ("origem_doc", "origem", "doc"), ("origem_nome", "origem", "nome"),
+            ("destino_doc", "destino", "doc"), ("destino_nome", "destino", "nome")):
+        vals = f.get(chave)
+        if not vals or chave == exceto:
+            continue
+        if campo == "doc":
+            sql, extra = _sql_pessoa(escopo, list(vals), [])
+        else:
+            sql, extra = _sql_nome_legado(escopo, list(vals))
+        cond.append(sql)
+        par += extra
     for chave, expr in _FILTROS_LADO.items():
         vals = f.get(chave)
         if not vals or chave == exceto:
@@ -147,6 +233,8 @@ def descrever_filtros(b, filtros):
                     fo = b.q1("SELECT nome_original FROM fontes WHERE id=?", (int(v),))
                     nomes.append(fo["nome_original"] if fo else v)
                 vals = nomes
+            elif chave in ("pessoa", "titular", "origem_pessoa", "destino_pessoa"):
+                vals = [_rotulo_filtro_pessoa(v) for v in vals]
             elif chave in ("pessoa_doc", "titular_doc", "cp_doc", "origem_doc", "destino_doc"):
                 vals = [util.formatar_documento(v) for v in vals]
             elif chave in ("banco", "origem_banco", "destino_banco", "cp_banco"):
@@ -173,6 +261,46 @@ def descrever_filtros(b, filtros):
     return out or ["Sem filtros (todos os registros do caso)"]
 
 
+def _faceta_pessoa(b, caso_id, filtros, chave, rotulo, escopo, limite):
+    """Uma pessoa por CPF/CNPJ (ou por nome, quando não há documento), com as outras grafias à parte."""
+    w, par = _where(caso_id, filtros, exceto=chave)
+    nucleo, params = [], []
+    if escopo in (None, "titular"):
+        nucleo.append(
+            "SELECT CASE WHEN COALESCE(l.titular_doc_norm,'') NOT IN ('','(não informado)') "
+            "THEN 'doc:'||l.titular_doc_norm ELSE 'nome:'||COALESCE(l.titular_nome_norm,'') END AS chave, "
+            "COALESCE(l.titular_nome,'') AS nome, l.id AS lid FROM lancamentos l WHERE " + w)
+        params += list(par)
+    if escopo != "titular":
+        papel = " AND p.papel=?" if escopo in ("origem", "destino") else ""
+        nucleo.append(
+            "SELECT CASE WHEN COALESCE(p.doc_norm,'') NOT IN ('','(não informado)') "
+            "THEN 'doc:'||p.doc_norm ELSE 'nome:'||COALESCE(p.nome_norm,'') END AS chave, "
+            "COALESCE(p.nome,'') AS nome, l.id AS lid FROM lancamentos l JOIN partes p ON p.lancamento_id=l.id WHERE %s%s" % (w, papel))
+        params += list(par)
+        if papel:
+            params.append(escopo)
+    base = ("SELECT * FROM (%s) WHERE chave NOT IN ('nome:','doc:','nome:(não informado)','doc:(não informado)')"
+            % " UNION ALL ".join(nucleo))
+    contagens = b.q("SELECT chave, COUNT(DISTINCT lid) AS n FROM (%s) GROUP BY chave ORDER BY n DESC, chave LIMIT %d"
+                    % (base, limite), params)
+    nomes = b.q("SELECT chave, nome, COUNT(DISTINCT lid) AS n FROM (%s) GROUP BY chave, nome" % base, params)
+    por_nome = {}
+    for r in nomes:
+        por_nome.setdefault(r["chave"], []).append((r["n"] or 0, r["nome"] or ""))
+    valores = []
+    for r in contagens:
+        lista = sorted(por_nome.get(r["chave"], []), key=lambda x: (-x[0], x[1]))
+        principal = next((n for _, n in lista if n), "")
+        doc = r["chave"][4:] if r["chave"].startswith("doc:") else ""
+        outros = [n for _, n in lista if n and n != principal]
+        item = {"valor": r["chave"], "rotulo": util.formatar_pessoa(principal, doc), "n": r["n"], "soma": None}
+        if outros:
+            item["tambem"] = "também: " + ", ".join(outros[:4])
+        valores.append(item)
+    return {"chave": chave, "rotulo": rotulo, "valores": valores, "truncado": len(valores) >= limite}
+
+
 def facetas(b, caso_id, filtros, limite=5000):
     """Para cada faceta, todos os valores possíveis (até `limite`) com contagem sob os demais filtros."""
     caso_id = protocolo.escopo(b, caso_id)
@@ -181,8 +309,14 @@ def facetas(b, caso_id, filtros, limite=5000):
     fontes = {str(r["id"]): r["nome_original"] for r in b.q("SELECT id, nome_original FROM fontes WHERE " + wf, pf)}
     remessas = {str(r["id"]): r["rotulo"] for r in b.q("SELECT id, rotulo FROM remessas WHERE " + wf, pf)}
     for chave, rotulo, tipo, expr, expr_rot, papel in FACETAS:
+        if tipo == "u_pessoa":
+            res.append(_faceta_pessoa(b, caso_id, filtros, chave, rotulo, papel, limite))
+            continue
         w, par = _where(caso_id, filtros, exceto=chave)
-        ordem = "n DESC, CAST(v AS INTEGER) DESC" if chave == "valor" else "n DESC, v"
+        if chave in ("data", "mes"):
+            ordem = "CASE WHEN v LIKE '(sem%' THEN 1 ELSE 0 END, v"
+        else:
+            ordem = "n DESC, CAST(v AS INTEGER) DESC" if chave == "valor" else "n DESC, v"
         extra_p = " AND p.papel=?" if (tipo == "p" and papel) else ""
         if tipo == "l":
             sql = ("SELECT %s AS v, %s AS r, COUNT(*) AS n, SUM(CASE WHEN l.situacao='aceito' THEN l.valor_centavos ELSE 0 END) AS s "
@@ -216,6 +350,10 @@ def facetas(b, caso_id, filtros, limite=5000):
                 rot = bancos.rotulo_banco(r["v"])
             elif chave in ("conta", "origem_conta", "destino_conta", "cp_conta"):
                 rot = bancos.rotulo_conta(r["v"])
+            elif chave == "data":
+                rot = util.data_br(r["v"])
+            elif chave == "mes":
+                rot = util.mes_br(r["v"])
             elif chave == "natureza":
                 rot = ROTULO_NATUREZA.get(r["v"], r["v"])
             elif chave == "valor":
@@ -269,13 +407,21 @@ def totais(b, caso_id, filtros):
         "avisos": [],
     }
     f = filtros or {}
-    if f.get("cp_doc") or f.get("cp_nome") or f.get("pessoa_doc") or f.get("pessoa_nome") or f.get("origem_doc") or f.get("destino_doc") or f.get("origem_nome") or f.get("destino_nome"):
+    chaves_pessoa = ("cp_doc", "cp_nome", "pessoa_doc", "pessoa_nome", "origem_doc", "destino_doc",
+                     "origem_nome", "destino_nome", "pessoa", "titular", "origem_pessoa", "destino_pessoa")
+    if any(f.get(k) for k in chaves_pessoa):
         cond, cpar = [], []
         for chave, col in (("cp_doc", "p.doc_norm"), ("cp_nome", "p.nome_norm"), ("pessoa_doc", "p.doc_norm"), ("pessoa_nome", "p.nome_norm"),
                            ("origem_doc", "p.doc_norm"), ("destino_doc", "p.doc_norm"), ("origem_nome", "p.nome_norm"), ("destino_nome", "p.nome_norm")):
             if f.get(chave):
                 cond.append("%s IN (%s)" % (col, ",".join("?" * len(f[chave]))))
                 cpar += list(f[chave])
+        for chave, escopo in (("pessoa", None), ("titular", "titular"), ("origem_pessoa", "origem"), ("destino_pessoa", "destino")):
+            if f.get(chave):
+                docs, nomes = _dividir_pessoa(f[chave])
+                sql, extra = _sql_pessoa(escopo, docs, nomes)
+                cond.append(sql)
+                cpar += extra
         sql = ("SELECT l.natureza AS nat, SUM(CASE WHEN l.parcelas_estado='conferidas' THEN p.valor_centavos ELSE l.valor_centavos END) AS s "
                "FROM lancamentos l JOIN partes p ON p.lancamento_id=l.id WHERE %s AND l.situacao='aceito' "
                "AND l.parcelas_estado IN ('conferidas','unica') AND (%s) GROUP BY l.natureza") % (w, " OR ".join(cond))
@@ -353,7 +499,8 @@ def exportar_csv(b, caso_id, filtros, limite=200000):
     w, par = _where(caso_id, dict(filtros or {}, incluir_consolidados=True))
     saida = io.StringIO()
     wr = csv.writer(saida, delimiter=";")
-    wr.writerow(["id", "data", "hora", "fuso", "natureza", "valor", "situacao", "motivo", "consolidado_em", "titular", "cpf_cnpj_titular",
+    wr.writerow(["id", "data", "data_iso", "hora", "fuso", "natureza", "valor", "situacao", "motivo", "consolidado_em",
+                 "pessoa", "titular", "cpf_cnpj_titular",
                  "banco", "agencia", "conta", "descricao", "tipo_operacao", "chave_pix", "ip", "origem_destino (papel|nome|doc|banco|ag|conta|parcela)",
                  "estado_parcelas", "arquivo", "sha256", "local", "linha", "chave_local"])
     for r in b.q("SELECT l.*, f.nome_original, f.sha256 FROM lancamentos l JOIN fontes f ON f.id=l.fonte_id WHERE %s "
@@ -361,8 +508,9 @@ def exportar_csv(b, caso_id, filtros, limite=200000):
         ps = b.q("SELECT * FROM partes WHERE lancamento_id=? ORDER BY ordem", (r["id"],))
         cps = " || ".join("%s|%s|%s|%s|%s|%s|%s" % (p["papel"], p["nome"] or "", p["doc"] or "", p["banco"] or "", p["agencia"] or "",
                                                      p["conta"] or "", util.formatar_centavos(p["valor_centavos"])) for p in ps)
-        wr.writerow([r["id"], r["data"], r["hora"], r["fuso"], r["natureza"], util.formatar_centavos(r["valor_centavos"]), r["situacao"],
-                     r["motivo"], r["consolidado_em"], r["titular_nome"], r["titular_doc"], r["banco"], r["agencia"], r["conta"],
+        wr.writerow([r["id"], util.data_br(r["data"]), r["data"], r["hora"], r["fuso"], r["natureza"], util.formatar_centavos(r["valor_centavos"]), r["situacao"],
+                     r["motivo"], r["consolidado_em"], util.formatar_pessoa(r["titular_nome"], r["titular_doc"]),
+                     r["titular_nome"], r["titular_doc"], r["banco"], r["agencia"], r["conta"],
                      r["descricao"], r["tipo_operacao"], r["pix_chave"], r["ip"], cps, r["parcelas_estado"], r["nome_original"],
                      r["sha256"], r["local"], r["linha"], r["chave_local"]])
     return "\ufeff" + saida.getvalue()
@@ -464,7 +612,7 @@ def ocorrencias(b, caso_id, selecionados, limite=3000):
 # ---------------------------------------------------------------- acessos (IP / geolocalização)
 
 FACETAS_ACESSO = [("ip", "IP"), ("data", "Data"), ("cidade", "Cidade"), ("uf", "UF"), ("dispositivo", "Dispositivo"),
-                  ("evento", "Evento"), ("nome", "Nome"), ("doc", "CPF/CNPJ"), ("banco", "Banco"), ("fonte_id", "Arquivo")]
+                  ("evento", "Evento"), ("pessoa", "Pessoa"), ("banco", "Banco"), ("fonte_id", "Arquivo")]
 
 
 def _where_acessos(caso_id, filtros, exceto=None):
@@ -473,9 +621,44 @@ def _where_acessos(caso_id, filtros, exceto=None):
     for k, _ in FACETAS_ACESSO:
         vals = (filtros or {}).get(k)
         if vals and k != exceto:
-            cond.append("COALESCE(CAST(a.%s AS TEXT),'(vazio)') IN (%s)" % (k, ",".join("?" * len(vals))))
-            par += list(vals)
+            if k == "pessoa":
+                docs, nomes = _dividir_pessoa(vals)
+                alt, ap = [], []
+                if docs:
+                    alt.append("norm_doc(a.doc) IN (%s)" % ",".join("?" * len(docs)))
+                    ap += docs
+                if nomes:
+                    alt.append("(%s AND norm_nome(a.nome) IN (%s))" % (_sem_doc("norm_doc(a.doc)"), ",".join("?" * len(nomes))))
+                    ap += list(nomes)
+                if alt:
+                    cond.append("(" + " OR ".join(alt) + ")")
+                    par += ap
+            else:
+                cond.append("COALESCE(CAST(a.%s AS TEXT),'(vazio)') IN (%s)" % (k, ",".join("?" * len(vals))))
+                par += list(vals)
+    for legado, expr in (("nome", "upper(COALESCE(a.nome,''))"), ("doc", "COALESCE(a.doc,'')")):
+        vals = (filtros or {}).get(legado)
+        if vals and legado != exceto:
+            cond.append("%s IN (%s)" % (expr, ",".join("?" * len(vals))))
+            par += [v.upper() if legado == "nome" else v for v in vals]
+    f = filtros or {}
+    if f.get("data_ini"):
+        cond.append("a.data >= ?")
+        par.append(f["data_ini"])
+    if f.get("data_fim"):
+        cond.append("a.data <= ?")
+        par.append(f["data_fim"])
     return " AND ".join(cond), par
+
+
+def where_lancamentos(b, caso_id, filtros):
+    """(SQL, parâmetros) dos lançamentos do caso. A tabela tem o apelido `l`."""
+    return _where(protocolo.escopo(b, caso_id), filtros)
+
+
+def where_acessos(b, caso_id, filtros):
+    """(SQL, parâmetros) dos acessos, IPs e geolocalizações. A tabela tem o apelido `a`."""
+    return _where_acessos(protocolo.escopo(b, caso_id), filtros)
 
 
 def acessos(b, caso_id, filtros, limite=2000):
@@ -485,6 +668,34 @@ def acessos(b, caso_id, filtros, limite=2000):
     facs = []
     for k, rot in FACETAS_ACESSO:
         w, par = _where_acessos(caso_id, filtros, exceto=k)
+        if k == "pessoa":
+            rows = b.q("SELECT COALESCE(a.doc,'') AS doc, COALESCE(a.nome,'') AS nome, COUNT(*) AS n "
+                       "FROM acessos a WHERE %s GROUP BY doc, nome" % w, par)
+            grupos = {}
+            for r in rows:
+                docn = util.norm_doc(r["doc"]) or ""
+                if docn:
+                    chave = "doc:" + docn
+                elif (r["nome"] or "").strip():
+                    chave = "nome:" + (util.normalizar_nome(r["nome"]) or r["nome"])
+                else:
+                    continue
+                g = grupos.setdefault(chave, {"n": 0, "nomes": {}})
+                g["n"] += r["n"]
+                if r["nome"]:
+                    g["nomes"][r["nome"]] = g["nomes"].get(r["nome"], 0) + r["n"]
+            valores = []
+            for chave, g in sorted(grupos.items(), key=lambda kv: (-kv[1]["n"], kv[0]))[:5000]:
+                ordenados = sorted(g["nomes"].items(), key=lambda x: (-x[1], x[0]))
+                nome = ordenados[0][0] if ordenados else ""
+                doc = chave[4:] if chave.startswith("doc:") else ""
+                item = {"valor": chave, "rotulo": util.formatar_pessoa(nome, doc), "n": g["n"]}
+                outros = [n for n, _ in ordenados[1:5]]
+                if outros:
+                    item["tambem"] = "também: " + ", ".join(outros)
+                valores.append(item)
+            facs.append({"chave": k, "rotulo": rot, "valores": valores})
+            continue
         vals = b.q("SELECT COALESCE(CAST(a.%s AS TEXT),'(vazio)') AS v, COUNT(*) AS n FROM acessos a WHERE %s GROUP BY v "
                    "ORDER BY n DESC, v LIMIT 5000" % (k, w), par)
         for v in vals:
@@ -492,6 +703,8 @@ def acessos(b, caso_id, filtros, limite=2000):
                 v["rotulo"] = fontes.get(v["v"], v["v"])
             elif k == "banco":
                 v["rotulo"] = bancos.rotulo_banco(v["v"])
+            elif k == "data" and v["v"] not in ("(vazio)", ""):
+                v["rotulo"] = util.data_br(v["v"])
             else:
                 v["rotulo"] = v["v"]
         facs.append({"chave": k, "rotulo": rot, "valores": [{"valor": v["v"], "rotulo": v["rotulo"], "n": v["n"]} for v in vals]})
