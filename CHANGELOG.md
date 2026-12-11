@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 3.5.0
+- **Claro e escuro:** no topo, **Claro**, **Escuro** ou **Auto** (segue o Windows). A escolha fica neste computador.
+- **Valores das transferências:** o botão **Recolher** esconde a lista em Movimentações e no Grafo. O que estiver marcado continua valendo.
+- **Nome e CPF juntos:** a pessoa aparece como **NOME — 000.000.000-00**. O banco ganha um selo colorido ao lado do nome (BB, Caixa, Itaú, Nubank e os demais).
+- **Datas:** dia/mês/ano. O calendário oferece o período que existe no extrato.
+- **Linha do tempo:** a aba **4** mostra cada conta numa trilha. Crédito sobe, débito desce.
+- **Mapa e IPs:** a aba **5** desenha o mapa do Brasil neste computador. O ponto do GPS é o que o banco informou. Dá para baixar a planilha dos IPs para o gerador de ofícios. IP de rede interna não entra. Nada sai pela internet.
+
 ## 3.4.11
 - **Origem e destino:** os filtros deixam de dizer “contraparte”. Passam a ser **quem enviou o dinheiro** (origem) e **quem recebeu (recebedor)** (destino), na lista, no grafo e nos totais.
 - **Nome do banco:** onde só aparecia o número (260), o programa mostra também o nome (**260 Nubank**, **001 Banco do Brasil**, **341 Itaú Unibanco**).

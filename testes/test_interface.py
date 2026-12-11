@@ -18,7 +18,7 @@ def _ler(nome):
 
 class TestInterfaceArquivos(unittest.TestCase):
     def test_versao(self):
-        self.assertEqual(VERSAO, "3.4.11")
+        self.assertEqual(VERSAO, "3.5.0")
 
     def test_html_fluxo_simples(self):
         html = _ler("index.html")
